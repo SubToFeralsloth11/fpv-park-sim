@@ -388,7 +388,8 @@ func _process(delta: float) -> void:
 		2:
 			var dist := los_camera.global_position.distance_to(t.origin)
 			if dist > 0.5:
-				los_camera.look_at(t.origin, Vector3.UP)
+				var overhead := absf((t.origin - los_camera.global_position).normalized().y) > 0.99
+				los_camera.look_at(t.origin, Vector3.FORWARD if overhead else Vector3.UP)
 			var want := clampf(rad_to_deg(2.0 * atan(4.0 / maxf(dist, 0.1))), 8.0, 70.0)
 			los_camera.fov = lerpf(los_camera.fov, want, 1.0 - exp(-delta * 2.0))
 	var src: Camera3D = drone.fpv_camera

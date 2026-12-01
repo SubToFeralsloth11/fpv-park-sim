@@ -1,9 +1,8 @@
 extends SceneTree
-## Windowed benchmark of the 60 fps lock: for each graphics preset and four FPV
-## spots (pad, pond, pavilion atrium, bando), hovers for a few seconds with the
-## frame cap and dynamic resolution on, then prints the average fps, the share of
-## frames that missed the 60 fps deadline and the 3D scale dynamic resolution
-## settled on.
+## Windowed benchmark of the 60 fps floor: for each graphics preset and four FPV
+## spots (pad, pond, pavilion atrium, bando), hovers and then flies a climbing
+## turn with dynamic resolution on, printing average fps and the share of frames
+## that missed the 60 fps slot (hover/flying), and the 3D scale it settled on.
 ## Run: godot --path . -s res://tests/bench_graphics.gd [-- presets=0,1]
 
 const SPOTS := [
@@ -44,28 +43,32 @@ func _run() -> void:
 			d.stick_override = {"throttle": 0.0}
 			await _frames(3)
 			d.toggle_arm()
+			# Hover, then fly a slow climbing turn so the view keeps moving.
 			d.stick_override = {"throttle": 0.3}
-			await _frames(240)  # let dynamic resolution settle
-			var late := 0
-			var frames := 180
-			var t0 := Time.get_ticks_usec()
-			var last := t0
-			for _i in frames:
-				await process_frame
-				var now := Time.get_ticks_usec()
-				if now - last > 18500:
-					late += 1
-				last = now
-			var fps := frames / ((last - t0) / 1e6)
-			var late_pct := 100.0 * late / frames
-			worst_late = maxf(worst_late, late_pct)
-			line += "  %s=%.0ffps late=%.0f%% res=%.2f cpu=%.1f/%.1fms draws=%d" % [s[0], fps, late_pct, main.render_scale,
-				Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
-				Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
-				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
+			await _frames(180)  # let dynamic resolution settle after the teleport
+			var hover := await _measure(180)
+			d.stick_override = {"throttle": 0.33, "pitch": 0.25, "yaw": 0.2}
+			await _frames(60)
+			var flying := await _measure(240)
+			worst_late = maxf(worst_late, maxf(hover.y, flying.y))
+			line += "  %s=%.0f/%.0ffps late=%.0f/%.0f%% res=%.2f" % [s[0], hover.x, flying.x, hover.y, flying.y, main.render_scale]
 		print(line)
 	print("WORST late-frame share: %.1f%%" % worst_late)
 	quit(0)
+
+
+## Returns (average fps, % of frames that missed the 60 fps slot).
+func _measure(frames: int) -> Vector2:
+	var late := 0
+	var t0 := Time.get_ticks_usec()
+	var last := t0
+	for _i in frames:
+		await process_frame
+		var now := Time.get_ticks_usec()
+		if now - last > 18500:
+			late += 1
+		last = now
+	return Vector2(frames / ((last - t0) / 1e6), 100.0 * late / frames)
 
 
 func _frames(n: int) -> void:

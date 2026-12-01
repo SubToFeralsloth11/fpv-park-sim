@@ -1,6 +1,6 @@
 extends SceneTree
 ## Windowed visual check: loads the game, flies a short scripted hop and saves
-## screenshots from each camera to screenshots/flight_*.png, printing FPS.
+## screenshots from each camera to screenshots/flight_*.png.
 ## Run: godot --path . -s res://tests/capture_flight.gd
 
 var main: Node
@@ -39,8 +39,6 @@ func _run() -> void:
 	await _frames(30)
 	await _shot("hover_fpv")
 	print("drone at ", drone.global_position, " armed=", drone.armed, " crashed=", drone.is_crashed)
-	await _frames(100)
-	print("FPS hover fpv=%d" % Engine.get_frames_per_second())
 	# Hover inside each building.
 	for spot in [["bando_f0", Vector3(-19, 1.2, -23.5), Vector3(-40, 1.0, -34)],
 			["bando_f1", Vector3(-17.5, 4.8, -37), Vector3(-42, 4.6, -24)],
@@ -65,8 +63,8 @@ func _shot(name: String) -> void:
 	var img := get_root().get_texture().get_image()
 	var path := ProjectSettings.globalize_path("res://screenshots/flight_%s.png" % name)
 	img.save_png(path)
-	print("SHOT %s fps=%d prims=%d" % [path, Engine.get_frames_per_second(),
-		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	# No fps here: encoding the PNG stalls the frame. Use bench_graphics.gd for fps.
+	print("SHOT %s prims=%d" % [path, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
 
 
 func _frames(n: int) -> void:

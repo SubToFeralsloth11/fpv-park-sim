@@ -43,9 +43,9 @@ The quad is simulated, not animated:
 
 ## Tests
 
-`godot --headless --path . -s res://tests/run_tests.gd` checks hover throttle, rate tracking, flip time, airmode, angle mode, top speed, battery sag, keyboard stick feel, and the real rigid body: arming rules, take-off, crashing into a wall, and reset.
+`godot --headless --path . -s res://tests/run_tests.gd` checks hover throttle, rate tracking, flip time, airmode, angle mode, top speed, battery sag, keyboard stick feel, and the real rigid body: arming rules, take-off, crashing into a wall, reset, turtle mode, and flying in through the pavilion door, the bando loading door and the bando's broken back wall.
 
-`godot --path . -s res://tests/capture_flight.gd` flies a short scripted hop and saves screenshots to `screenshots/`. `godot --path . -s res://tests/bench_graphics.gd` prints the FPS of each graphics preset at four spots.
+`godot --path . -s res://tests/capture_flight.gd` flies a short scripted hop and saves screenshots to `screenshots/`. `godot --path . -s res://tests/bench_graphics.gd` hovers and flies at four spots for each graphics preset and prints fps and the share of frames that missed 60.
 
 ## Graphics presets
 

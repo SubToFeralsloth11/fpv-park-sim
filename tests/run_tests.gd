@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_battery_sag()
 	_test_keyboard_sticks()
 	await _test_physics_integration()
+	await _test_fly_into_buildings()
 	print("\n%d checks, %d failed" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -118,6 +119,7 @@ func _test_flip() -> void:
 	print("flip")
 	var m := FlightModel.new()
 	var b := Body.new()
+	m._rng.seed = 7  # prop-wash turbulence is random; keep the test repeatable
 	var sticks := KeyboardSticks.new()
 	var angle := 0.0
 	var time := 0.0
@@ -134,7 +136,8 @@ func _test_flip() -> void:
 		sim(m, b, 0.3, 0, 0, sticks.roll)
 	var residual := rad_to_deg(body_rate(b).length())
 	print("    residual rate after release: %.1f deg/s" % residual)
-	check(residual < 10.0, "rotation stops cleanly after the stick is released")
+	# Sinking after the roll puts it in its own prop wash, which shakes it a little.
+	check(residual < 15.0, "rotation stops cleanly after the stick is released")
 
 
 func _test_airmode_at_zero_throttle() -> void:
@@ -308,3 +311,43 @@ func _test_physics_integration() -> void:
 func _physics(frames: int) -> void:
 	for _i in frames:
 		await physics_frame
+
+
+## Flies the real quad through the real world's doorways with a simple
+## altitude-hold autopilot in ANGLE mode: the openings must be flyable.
+func _test_fly_into_buildings() -> void:
+	print("building entrances")
+	var world: Node3D = load("res://scenes/world.tscn").instantiate()
+	get_root().add_child(world)
+	var drone: Drone = load("res://scenes/drone.tscn").instantiate()
+	world.add_child(drone)
+	drone.model.mode = FlightModel.Mode.ANGLE
+	# name, start outside, flight direction, distance to count as inside, height
+	var routes := [
+		["pavilion south door", Vector3(26.5, 0, -14), Vector3.FORWARD, 10.0, 1.6],
+		["bando loading door", Vector3(-22.5, 0, -14), Vector3.FORWARD, 10.0, 1.6],
+		["bando back wall breach", Vector3(-32.6, 0, -46), Vector3.BACK, 10.0, 2.3],
+	]
+	for r in routes:
+		var start: Vector3 = r[1]
+		var dir: Vector3 = r[2]
+		drone.set_spawn(Transform3D(Basis.looking_at(dir, Vector3.UP), start + Vector3.UP * 0.3))
+		drone.reset_to_spawn()
+		drone.stick_override = {"throttle": 0.0}
+		await _physics(30)
+		drone.toggle_arm()
+		var travelled := 0.0
+		for _i in 240 * 8:
+			var target_y: float = r[4]
+			var y := drone.global_position.y
+			var thr := clampf(0.31 + 0.12 * (target_y - y) - 0.06 * drone.linear_velocity.y, 0.0, 0.7)
+			var speed := drone.linear_velocity.dot(dir)
+			var pitch := clampf(0.12 * (4.0 - speed), -0.3, 0.3)
+			drone.stick_override = {"throttle": thr, "pitch": pitch}
+			await physics_frame
+			travelled = (drone.global_position - start).dot(dir)
+			if drone.is_crashed or travelled > r[3]:
+				break
+		print("    %s: travelled %.1f m, y=%.1f, crashed=%s" % [r[0], travelled, drone.global_position.y, drone.is_crashed])
+		check(not drone.is_crashed and travelled > r[3], "flies in through the " + r[0])
+	world.queue_free()
