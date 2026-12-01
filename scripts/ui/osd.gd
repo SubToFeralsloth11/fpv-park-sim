@@ -25,7 +25,9 @@ H  this help    ESC  menu + settings     F11 fullscreen   F12 screenshot
 [b]Flips & rolls:[/b] punch up, chop throttle (Q), hold full roll or pitch until
 you come round, then catch it with throttle. Power loop: pitch back while
 holding throttle. Acro does not self-level - that's what real quads do.
-Find the freestyle gaps: windows, slab holes, the atrium, between trees..."""
+Find the freestyle gaps: windows, slab holes, the atrium, between trees...
+
+[b]Press ENTER (or H) to close this and fly.[/b]"""
 
 const FEED_TIME := 2.6
 

@@ -456,8 +456,10 @@ func _notification(what: int) -> void:
 		NOTIFICATION_WM_CLOSE_REQUEST:
 			_quit()
 		NOTIFICATION_APPLICATION_FOCUS_OUT:
-			# Keys released while the window wasn't focused never arrive.
-			if pause_on_focus_loss and drone != null and not get_tree().paused:
+			# Keys released while the window wasn't focused never arrive. Not when
+			# running inside the editor's Game tab: there the game process is never
+			# the focused app, so this fires constantly and traps you in the menu.
+			if pause_on_focus_loss and not Engine.is_embedded_in_editor() and drone != null and not get_tree().paused:
 				_open_menu()
 
 
@@ -466,7 +468,10 @@ func _notification(what: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_echo() or _warming or menu.visible:
 		return
-	if event.is_action_pressed("pause"):
+	if osd.help_visible() and event is InputEventKey and event.pressed \
+			and (event as InputEventKey).physical_keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]:
+		osd.toggle_help()
+	elif event.is_action_pressed("pause"):
 		_open_menu()
 	elif event.is_action_pressed("arm"):
 		drone.toggle_arm()
