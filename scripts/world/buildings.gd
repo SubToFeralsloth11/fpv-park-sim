@@ -21,8 +21,9 @@ func _bando(world: Node3D) -> void:
 	world.add_child(root)
 	var b := WorldGeo.Batch.new()
 	var wall := WorldGeo.tri("concrete_raw", 0.28, Color(0.95, 0.93, 0.9), 0.75)
-	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.36, 0.35, 0.33), 0.85)
+	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.3, 0.29, 0.27), 0.85)
 	slabm.set_shader_parameter("puddles", 1.0)
+	slabm.set_shader_parameter("specular", 0.12)
 	var block := WorldGeo.tri("concrete_smooth", 0.4, Color(0.78, 0.76, 0.72), 0.35)
 	var x0 := -45.0
 	var x1 := -15.0
@@ -262,7 +263,8 @@ func _pavilion(world: Node3D) -> void:
 	glass_b.cast_shadows = false
 	var plaster := WorldGeo.tri("plaster", 0.35, Color(0.8, 0.78, 0.75), 0.0)
 	var conc := WorldGeo.tri("concrete_smooth", 0.25, Color(0.9, 0.89, 0.87), 0.12)
-	var tiles := WorldGeo.tri("tiles", 0.5, Color(0.52, 0.51, 0.5), 0.0, -0.1)
+	var tiles := WorldGeo.tri("woodfloor", 0.45, Color(0.62, 0.52, 0.42), 0.0, 0.1)
+	tiles.set_shader_parameter("specular", 0.2)
 	var woodf := WorldGeo.tri("woodfloor", 0.4, Color(1, 1, 1), 0.0, -0.05)
 	var alu := WorldGeo.flat(Color(0.12, 0.13, 0.14), 0.35, 0.8)
 	var steel := WorldGeo.flat(Color(0.8, 0.8, 0.8), 0.25, 0.9)

@@ -13,7 +13,8 @@ uniform float metallic = 0.0;
 uniform float grime = 0.0;             // 0..1 dirt amount
 uniform float floor_height = 3.6;      // for dirt accumulation at the base of each storey
 uniform vec3 grime_color : source_color = vec3(0.16, 0.14, 0.11);
-uniform float puddles = 0.0;          // 0..1 wet patches on up-facing surfaces
+uniform float puddles = 0.0;
+uniform float specular = 0.5;          // F0 scale; floors seen at grazing angles want less          // 0..1 wet patches on up-facing surfaces
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -79,5 +80,6 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = clamp(r + rough_offset, 0.04, 1.0);
 	METALLIC = metallic;
+	SPECULAR = specular;
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 }
