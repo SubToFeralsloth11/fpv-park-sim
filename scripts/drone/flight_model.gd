@@ -1,0 +1,301 @@
+class_name FlightModel
+extends RefCounted
+## Physics and flight controller of a 5-inch freestyle quad (6S, 650 g all-up).
+##
+## Body frame matches Godot: +X right, +Y up (thrust axis), -Z forward (nose).
+## Pipeline per physics tick: sticks -> rate setpoint (Betaflight "Actual" rates or
+## self-level) -> rate PID -> airmode mixer (thrust-linearised) -> motor lag ->
+## thrust with inflow loss and battery sag -> drag, rotor H-force, prop wash.
+## Gravity is not included in `force`; the physics engine applies it.
+
+enum Mode { ACRO, ANGLE }
+
+const AIR_DENSITY := 1.225
+const CELL_FULL := 4.2
+## Motor layout: front-right, rear-right, rear-left, front-left (x = right, y = back).
+const MOTOR_POS: Array[Vector2] = [Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)]
+## Reaction yaw torque on the body per motor (diagonal pairs spin the same way).
+const MOTOR_YAW: Array[float] = [-1.0, 1.0, -1.0, 1.0]
+## Betaflight "Actual" rate presets: centre deg/s, max deg/s, expo (pitch, yaw, roll).
+const RATE_PRESETS := [
+	{"name": "SMOOTH", "center": Vector3(150, 140, 150), "max": Vector3(560, 420, 560), "expo": Vector3(0.40, 0.25, 0.40)},
+	{"name": "FREESTYLE", "center": Vector3(200, 180, 200), "max": Vector3(720, 520, 720), "expo": Vector3(0.45, 0.30, 0.45)},
+	{"name": "SNAPPY", "center": Vector3(250, 220, 250), "max": Vector3(900, 650, 900), "expo": Vector3(0.50, 0.35, 0.50)},
+]
+
+# --- Airframe ---
+var mass := 0.65
+var inertia := Vector3(0.0021, 0.0034, 0.0019)  # pitch (x), yaw (y), roll (z), kg m^2
+var arm := 0.080  # motor offset from the centre along X and Z (225 mm wheelbase)
+var motor_thrust_max := 14.7  # N per motor at full charge (1.5 kgf)
+var yaw_torque_coeff := 0.016  # reaction torque per newton of thrust (m)
+var prop_pitch_speed := 58.0  # m/s; axial inflow at this speed cancels thrust at full rpm
+var motor_tau_up := 0.020  # s, spool-up time constant
+var motor_tau_down := 0.045  # s, spool-down (no active braking)
+var motor_idle := 0.055  # idle command while armed
+var drag_area := Vector3(0.020, 0.016, 0.012)  # Cd*A per body axis: side, top, front (m^2)
+var rotor_drag := 0.008  # in-plane H-force per newton of thrust per m/s
+
+# --- Battery: 6S 1100 mAh LiPo ---
+var cells := 6
+var capacity_mah := 1100.0
+var pack_resistance := 0.028  # ohm, cells + wiring
+var full_throttle_current := 150.0  # A for all four motors at full rpm and full voltage
+var electronics_current := 0.7  # A: FC, VTX, camera
+
+# --- Rates ---
+var rate_preset := 1
+var center_rate := Vector3(200, 180, 200)
+var max_rate := Vector3(720, 520, 720)
+var rate_expo := Vector3(0.45, 0.30, 0.45)
+
+# --- Rate PID, working in angular acceleration ---
+var kp := Vector3(42.0, 26.0, 42.0)  # (rad/s^2) per (rad/s) of error
+var ki := Vector3(160.0, 120.0, 160.0)
+var kd := Vector3(0.30, 0.10, 0.30)  # on measured angular acceleration
+var kff := Vector3(1.0, 1.0, 1.0)  # setpoint-derivative feed-forward
+var iterm_limit := 0.5  # rad of integrated error
+var angle_max_deg := 55.0
+var angle_gain := 9.0  # 1/s, self-level strength
+var angle_rate_limit := 400.0  # deg/s
+
+# --- State (read by OSD, audio and visuals) ---
+var mode := Mode.ACRO
+var motor_speed := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])  # normalised rpm 0..1
+var motor_thrust := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])  # N
+var total_thrust := 0.0
+var mah_used := 0.0
+var current := 0.0
+var voltage := 25.2
+var force := Vector3.ZERO  # world space, excluding gravity
+var torque := Vector3.ZERO  # world space
+var rate_setpoint := Vector3.ZERO  # body rad/s
+var prop_wash := 0.0  # 0..1, how hard the quad is descending through its own wash
+
+var _iterm := Vector3.ZERO
+var _prev_rate := Vector3.ZERO
+var _prev_setpoint := Vector3.ZERO
+var _d_filtered := Vector3.ZERO
+var _ff_filtered := Vector3.ZERO
+var _wash_noise := Vector3.ZERO
+var _wash_thrust := 0.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _init() -> void:
+	apply_rate_preset(rate_preset)
+	voltage = cells * CELL_FULL
+
+
+func apply_rate_preset(index: int) -> void:
+	rate_preset = posmod(index, RATE_PRESETS.size())
+	var p: Dictionary = RATE_PRESETS[rate_preset]
+	center_rate = p.center
+	max_rate = p.max
+	rate_expo = p.expo
+
+
+func rate_preset_name() -> String:
+	return RATE_PRESETS[rate_preset].name
+
+
+## Fresh battery, motors stopped, controller reset.
+func reset() -> void:
+	mah_used = 0.0
+	current = 0.0
+	voltage = cells * CELL_FULL
+	for i in 4:
+		motor_speed[i] = 0.0
+		motor_thrust[i] = 0.0
+	total_thrust = 0.0
+	force = Vector3.ZERO
+	torque = Vector3.ZERO
+	reset_controller()
+
+
+func reset_controller() -> void:
+	_iterm = Vector3.ZERO
+	_prev_rate = Vector3.ZERO
+	_prev_setpoint = Vector3.ZERO
+	_d_filtered = Vector3.ZERO
+	_ff_filtered = Vector3.ZERO
+	rate_setpoint = Vector3.ZERO
+
+
+## Betaflight "Actual" rates: stick (-1..1) -> rad/s for axis 0 pitch, 1 yaw, 2 roll.
+func actual_rate(stick: float, axis: int) -> float:
+	var x := clampf(stick, -1.0, 1.0)
+	var expo := rate_expo[axis]
+	var expof := absf(x) * (pow(x, 5) * expo + x * (1.0 - expo))
+	var stick_movement := maxf(0.0, max_rate[axis] - center_rate[axis])
+	return deg_to_rad(x * center_rate[axis] + stick_movement * expof)
+
+
+## Advances the model one tick. Sticks: throttle 0..1; yaw/pitch/roll -1..1 with
+## +pitch = stick forward (nose down), +roll = right, +yaw = right.
+func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
+		throttle: float, yaw: float, pitch: float, roll: float, armed: bool) -> void:
+	var inv := basis.transposed()
+	var w := inv * angular_velocity
+	var v := inv * velocity
+	var vf := voltage / (cells * CELL_FULL)
+
+	var targets := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	if armed:
+		rate_setpoint = _setpoint(basis, yaw, pitch, roll)
+		var u := _pid(dt, w, vf)
+		var cmd := motor_idle + (1.0 - motor_idle) * clampf(throttle, 0.0, 1.0)
+		targets = _mix(cmd * cmd, u)
+		for i in 4:
+			targets[i] = sqrt(targets[i])
+	else:
+		reset_controller()
+
+	# Motors: first-order spool with slower spin-down.
+	for i in 4:
+		var s := motor_speed[i]
+		var tau := motor_tau_up if targets[i] > s else motor_tau_down
+		motor_speed[i] = s + (targets[i] - s) * (1.0 - exp(-dt / tau))
+
+	# Thrust: rpm follows battery voltage; axial inflow (climbing or flying fast
+	# nose-down) eats thrust, descending into the wash adds a little but turbulently.
+	var tau_body := Vector3.ZERO
+	total_thrust = 0.0
+	for i in 4:
+		var s := motor_speed[i]
+		var pitch_speed := prop_pitch_speed * maxf(s * vf, 0.05)
+		var inflow := clampf(1.0 - v.y / pitch_speed, 0.0, 1.25)
+		var t := motor_thrust_max * vf * vf * s * s * inflow
+		motor_thrust[i] = t
+		total_thrust += t
+		var p := MOTOR_POS[i] * arm
+		tau_body += Vector3(-p.y * t, MOTOR_YAW[i] * yaw_torque_coeff * t, p.x * t)
+
+	# Prop wash: shaking when sinking through your own disturbed air.
+	var hover_ratio := total_thrust / (mass * 9.8)
+	prop_wash = clampf((-v.y - 1.5) / 6.0, 0.0, 1.0) * clampf(hover_ratio, 0.0, 2.5) / 2.5
+	var target_noise := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
+	_wash_noise = _wash_noise.lerp(target_noise, 1.0 - exp(-dt / 0.012))
+	_wash_thrust = lerpf(_wash_thrust, _rng.randf_range(-1, 1), 1.0 - exp(-dt / 0.02))
+	tau_body += _wash_noise * Vector3(0.06, 0.02, 0.06) * prop_wash
+	var thrust := total_thrust * (1.0 + 0.12 * prop_wash * _wash_thrust)
+
+	# Aerodynamic drag on the airframe plus rotor H-force in the propeller plane.
+	var drag := -0.5 * AIR_DENSITY * Vector3(
+		drag_area.x * absf(v.x) * v.x,
+		drag_area.y * absf(v.y) * v.y,
+		drag_area.z * absf(v.z) * v.z)
+	var h_force := -rotor_drag * total_thrust * Vector3(v.x, 0.0, v.z)
+	# Spinning props resist rotation a little.
+	var rot_damp := -w * 0.0006 * (0.3 + hover_ratio)
+
+	force = basis * (Vector3(0.0, thrust, 0.0) + drag + h_force)
+	torque = basis * (tau_body + rot_damp)
+	_update_battery(dt)
+
+
+func _setpoint(basis: Basis, yaw: float, pitch: float, roll: float) -> Vector3:
+	var yaw_rate := actual_rate(yaw, 1)
+	if mode == Mode.ACRO:
+		return Vector3(-actual_rate(pitch, 0), -yaw_rate, -actual_rate(roll, 2))
+	# Self-level: stick commands an attitude; yaw turns about world up.
+	var fwd := -basis.z
+	var right := basis.x
+	var up := basis.y
+	var cur_pitch := atan2(fwd.y, up.y)
+	var cur_roll := atan2(-right.y, up.y)
+	var max_angle := deg_to_rad(angle_max_deg)
+	var limit := deg_to_rad(angle_rate_limit)
+	var pitch_rate := clampf(angle_gain * (-pitch * max_angle - cur_pitch), -limit, limit)
+	var roll_rate := clampf(angle_gain * (roll * max_angle - cur_roll), -limit, limit)
+	return Vector3(pitch_rate, 0.0, -roll_rate) + basis.transposed() * Vector3(0.0, -yaw_rate, 0.0)
+
+
+## Returns normalised torque commands in thrust-fraction units per axis.
+func _pid(dt: float, w: Vector3, vf: float) -> Vector3:
+	var err := rate_setpoint - w
+	var sp_accel := (rate_setpoint - _prev_setpoint) / dt
+	_prev_setpoint = rate_setpoint
+	_ff_filtered = _ff_filtered.lerp(sp_accel, 1.0 - exp(-dt / 0.010))
+	var meas_accel := (w - _prev_rate) / dt
+	_prev_rate = w
+	_d_filtered = _d_filtered.lerp(meas_accel, 1.0 - exp(-dt / 0.005))
+	for a in 3:
+		# I-term relax: don't wind up while the pilot is moving the stick fast.
+		var relax := clampf(1.0 - absf(sp_accel[a]) / 40.0, 0.0, 1.0)
+		_iterm[a] = clampf(_iterm[a] + err[a] * dt * relax, -iterm_limit, iterm_limit)
+	var alpha := kp * err + ki * _iterm + kff * _ff_filtered - kd * _d_filtered
+	var t := motor_thrust_max * vf * vf
+	var unit := Vector3(4.0 * arm * t, 4.0 * yaw_torque_coeff * t, 4.0 * arm * t)
+	return alpha * inertia / unit
+
+
+## Airmode mixer: keeps full attitude authority at zero and full throttle by
+## shifting the collective, roll/pitch take priority over yaw.
+func _mix(collective: float, u: Vector3) -> PackedFloat32Array:
+	var idle_f := motor_idle * motor_idle
+	var avail := 1.0 - idle_f
+	var rp := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var yw := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	for i in 4:
+		rp[i] = -MOTOR_POS[i].y * u.x + MOTOR_POS[i].x * u.z
+		yw[i] = MOTOR_YAW[i] * u.y
+	var span_rp := _span(rp)
+	if span_rp > avail:
+		var k := avail / span_rp
+		for i in 4:
+			rp[i] *= k
+		span_rp = avail
+	var out := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	for i in 4:
+		out[i] = rp[i] + yw[i]
+	var span := _span(out)
+	if span > avail:
+		var ky := clampf((avail - span_rp) / (span - span_rp), 0.0, 1.0)
+		for i in 4:
+			out[i] = rp[i] + yw[i] * ky
+	var lo := INF
+	var hi := -INF
+	for i in 4:
+		out[i] += collective
+		lo = minf(lo, out[i])
+		hi = maxf(hi, out[i])
+	var shift := 0.0
+	if lo < idle_f:
+		shift = idle_f - lo
+	elif hi > 1.0:
+		shift = 1.0 - hi
+	for i in 4:
+		out[i] = clampf(out[i] + shift, idle_f, 1.0)
+	return out
+
+
+func _span(values: PackedFloat32Array) -> float:
+	var lo := INF
+	var hi := -INF
+	for x in values:
+		lo = minf(lo, x)
+		hi = maxf(hi, x)
+	return hi - lo
+
+
+func _update_battery(dt: float) -> void:
+	var motor_load := 0.0
+	for s in motor_speed:
+		motor_load += pow(s, 2.5)
+	var vf := voltage / (cells * CELL_FULL)
+	current = full_throttle_current * motor_load * 0.25 * vf + electronics_current
+	mah_used += current * dt / 3.6
+	var soc := clampf(1.0 - mah_used / capacity_mah, 0.0, 1.0)
+	voltage = maxf(cells * 3.0, cells * _cell_rest_voltage(soc) - current * pack_resistance)
+
+
+## LiPo open-circuit voltage per cell against state of charge.
+static func _cell_rest_voltage(soc: float) -> float:
+	const CURVE := [[0.0, 3.30], [0.05, 3.55], [0.15, 3.68], [0.3, 3.76], [0.5, 3.85], [0.7, 3.95], [0.9, 4.08], [1.0, 4.20]]
+	for i in range(1, CURVE.size()):
+		if soc <= CURVE[i][0]:
+			var a: Array = CURVE[i - 1]
+			var b: Array = CURVE[i]
+			return lerpf(a[1], b[1], (soc - a[0]) / (b[0] - a[0]))
+	return CELL_FULL
