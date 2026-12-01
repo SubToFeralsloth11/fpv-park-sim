@@ -8,7 +8,15 @@ extends RefCounted
 ## thrust with inflow loss and battery sag -> drag, rotor H-force, prop wash.
 ## Gravity is not included in `force`; the physics engine applies it.
 
-enum Mode { ACRO, ANGLE }
+## ACRO: sticks command rotation rates, nothing self-levels (real freestyle).
+## ANGLE: sticks command a tilt, the quad levels itself, no flips.
+## HORIZON: levels itself like ANGLE, but a full stick throw rotates like ACRO,
+## so flips and rolls work and letting go brings it back level.
+enum Mode { ACRO, ANGLE, HORIZON }
+const MODE_NAMES := ["ACRO", "ANGLE", "HORIZON"]
+## In HORIZON this much stick already gives the full self-level tilt; beyond it
+## the stick fades into acro rates.
+const HORIZON_LEVEL_STICK := 0.6
 
 const AIR_DENSITY := 1.225
 const GROUND_EFFECT_RADIUS := 0.15  # m, effective radius of the 4-rotor group
@@ -251,19 +259,54 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 
 func _setpoint(basis: Basis, yaw: float, pitch: float, roll: float) -> Vector3:
 	var yaw_rate := actual_rate(yaw, 1)
+	var acro := Vector3(-actual_rate(pitch, 0), -yaw_rate, -actual_rate(roll, 2))
 	if mode == Mode.ACRO:
-		return Vector3(-actual_rate(pitch, 0), -yaw_rate, -actual_rate(roll, 2))
+		return acro
+	# Horizon: self-level up to HORIZON_LEVEL_STICK, then fade into acro rates
+	# so a full stick throw rolls or flips the quad all the way round.
+	var stick_scale := 1.0
+	var acro_mix := 0.0
+	if mode == Mode.HORIZON:
+		stick_scale = 1.0 / HORIZON_LEVEL_STICK
+		acro_mix = smoothstep(HORIZON_LEVEL_STICK + 0.1, 0.95, maxf(absf(pitch), absf(roll)))
+		if acro_mix >= 1.0:
+			return acro
 	# Self-level: stick commands an attitude; yaw turns about world up.
 	var fwd := -basis.z
 	var right := basis.x
 	var up := basis.y
-	var cur_pitch := atan2(fwd.y, up.y)
-	var cur_roll := atan2(-right.y, up.y)
-	var max_angle := deg_to_rad(angle_max_deg)
 	var limit := deg_to_rad(angle_rate_limit)
-	var pitch_rate := clampf(angle_gain * (-pitch * max_angle - cur_pitch), -limit, limit)
-	var roll_rate := clampf(angle_gain * (roll * max_angle - cur_roll), -limit, limit)
-	return Vector3(pitch_rate, 0.0, -roll_rate) + basis.transposed() * Vector3(0.0, -yaw_rate, 0.0)
+	var yaw_world := basis.transposed() * Vector3(0.0, -yaw_rate, 0.0)
+	var level: Vector3
+	if mode == Mode.HORIZON and up.y < 0.0:
+		# Upside down with the stick let go: rotate the short way back upright
+		# (per-axis angles are ambiguous past 90 degrees).
+		var axis := basis.transposed() * up.cross(Vector3.UP)
+		if axis.length_squared() < 1e-6:
+			axis = Vector3(0.0, 0.0, 1.0)
+		level = axis.normalized() * minf(angle_gain * acos(clampf(up.y, -1.0, 1.0)), limit) + yaw_world
+	else:
+		var cur_pitch := atan2(fwd.y, up.y)
+		var cur_roll := atan2(-right.y, up.y)
+		var max_angle := deg_to_rad(angle_max_deg)
+		var want_pitch := clampf(pitch * stick_scale, -1.0, 1.0) * max_angle
+		var want_roll := clampf(roll * stick_scale, -1.0, 1.0) * max_angle
+		var pitch_rate := clampf(angle_gain * (-want_pitch - cur_pitch), -limit, limit)
+		var roll_rate := clampf(angle_gain * (want_roll - cur_roll), -limit, limit)
+		level = Vector3(pitch_rate, 0.0, -roll_rate) + yaw_world
+	return level.lerp(acro, acro_mix)
+
+
+## Throttle (0..1) whose collective makes this much total thrust at the present
+## battery voltage, ignoring inflow, ground effect and prop damage.
+func throttle_for_thrust(newtons: float) -> float:
+	var vf := voltage / (cells * CELL_FULL)
+	var cmd := sqrt(maxf(newtons, 0.0) / (4.0 * motor_thrust_max * vf * vf))
+	return clampf((cmd - motor_idle) / (1.0 - motor_idle), 0.0, 1.0)
+
+
+func mode_name() -> String:
+	return MODE_NAMES[mode]
 
 
 ## Returns normalised torque commands in thrust-fraction units per axis.

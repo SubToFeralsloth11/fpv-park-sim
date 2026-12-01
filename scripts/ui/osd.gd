@@ -4,27 +4,25 @@ extends Control
 ## flight data, warnings, home distance, link quality, race timer, trick and gap
 ## callouts, the post-flight stats screen, and the controls/help panel.
 
-const HELP := """[b]FPV PARK SIM - KEYBOARD CONTROLS[/b]
+const HELP := """[b]FPV PARK SIM - HOW TO FLY[/b]
 
-[b]Left stick[/b]   W / S  throttle up / down (stays where you leave it)
-               A / D  yaw left / right
-[b]Right stick[/b]  Up / Down (or I / K)  pitch forward / back
-               Left / Right (or J / L)  roll left / right
-               Hold longer = more stick. Tap = small correction.
+[b]1. Take off[/b]   hold W to climb, S to come down. Let go and it hovers.
+[b]2. Fly[/b]        arrow keys tilt and fly that way.  A / D turn left / right.
+[b]3. Flip![/b]      hold [b]SHIFT + an arrow[/b]: SHIFT+DOWN backflip, SHIFT+UP frontflip,
+               SHIFT+LEFT/RIGHT roll. Let go of the arrow when it comes round:
+               the quad levels itself. Climb high first.
+[b]Crashed?[/b]      R back to the pad.  B flip it upright right here.
 
-SPACE  hold: punch to full throttle      Q  hold: chop throttle to zero
-E  arm / disarm (throttle must be low)   R  reset to pad, fresh battery
-   (upside down after a crash? E arms TURTLE mode: push a stick to flip over)
-F  flight mode: ACRO (real FPV) / ANGLE (self-level)
-G  rates: smooth / freestyle / snappy    [ ]  stick speed slower / faster
-C  camera: FPV / chase / line of sight   T  FPV camera uptilt
-P  next spawn point                      B  put the quad upright right here
-N  race mode (gates + lap timer)         V  graphics preset
-H  this help    ESC  menu + settings     F11 fullscreen   F12 screenshot
+[b]When you get better[/b]
+F  flight mode: HORIZON (easy, flips) / ACRO (real freestyle, no levelling)
+   / ANGLE (always level, no flips)
+M  throttle: AUTO-HOVER / MANUAL (W/S move the throttle and it stays put)
+SPACE hold: full throttle   Q hold: cut throttle (chop before a flip, catch after)
+In ACRO the arrows alone reach full stick: hold to flip, tap to correct.
 
-[b]Flips & rolls:[/b] punch up, chop throttle (Q), hold full roll or pitch until
-you come round, then catch it with throttle. Power loop: pitch back while
-holding throttle. Acro does not self-level - that's what real quads do.
+E  arm / disarm      C  camera: FPV / chase / from the ground   T  camera tilt
+G  rates             [ ]  stick speed     P  next spawn spot     N  race gates
+V  graphics          ESC  menu + settings     F11 fullscreen   F12 screenshot
 Find the freestyle gaps: windows, slab holes, the atrium, between trees...
 
 [b]Press ENTER (or H) to close this and fly.[/b]"""
@@ -91,9 +89,9 @@ func _ready() -> void:
 
 
 ## Shows a short message in the warning slot for a few seconds.
-func notify(text: String) -> void:
+func notify(text: String, seconds := 3.0) -> void:
 	_notice = text
-	_notice_timer = 3.0
+	_notice_timer = seconds
 
 
 ## Adds a line to the trick/gap feed under the crosshair.
@@ -223,8 +221,8 @@ func _process(delta: float) -> void:
 	_osd_timer = 0.05
 	var m := drone.model
 	var cell := m.voltage / m.cells
-	var mode_name := "TURTLE" if m.turtle and drone.armed else ("ACRO" if m.mode == FlightModel.Mode.ACRO else "ANGLE")
-	_labels.mode.text = mode_name + ("" if m.airmode else " NO-AIR") + "  " + camera_mode_name
+	var mode_name := "TURTLE" if m.turtle and drone.armed else m.mode_name()
+	_labels.mode.text = mode_name + ("" if m.airmode else " NO-AIR") + (" AUTO-ALT" if drone.auto_hover else "") + "  " + camera_mode_name
 	_labels.rates.text = "RATES %s  STICK %.2fs  TILT %d°" % [m.rate_preset_name(), drone.sticks.ramp_time, int(drone.uptilt_deg())]
 	_labels.battery.text = "%.1fV  %.2fV/c" % [m.voltage, cell]
 	var battery_color := Color(1, 0.3, 0.25) if cell < 3.5 and _blink < 0.5 else Color(1, 1, 1, 0.95)
@@ -251,7 +249,7 @@ func _process(delta: float) -> void:
 	elif not drone.armed:
 		status = "DISARMED"
 	_labels.status.text = status
-	_labels.status.visible = status != "" and (_blink < 0.6 or not drone.is_crashed) and not _stats_panel.visible
+	_labels.status.visible = status != "" and (_blink < 0.6 or not drone.is_crashed) and not panel_open()
 
 	var warn := ""
 	_notice_timer -= 0.05
@@ -262,7 +260,10 @@ func _process(delta: float) -> void:
 	elif drone.is_crashed:
 		warn = "Props broken.  R to reset   B to set it upright here"
 	elif not drone.armed:
-		warn = "Throttle down (S), E to arm   |   H help   ESC menu"
+		if drone.auto_hover:
+			warn = "Hold W to take off   |   H help   ESC menu"
+		else:
+			warn = "Throttle down (S), E to arm   |   H help   ESC menu"
 	elif cell < 3.4:
 		warn = "LAND NOW - BATTERY"
 	elif cell < 3.55:
@@ -272,6 +273,7 @@ func _process(delta: float) -> void:
 	elif link_quality < 0.35:
 		warn = "VIDEO LINK WEAK"
 	_labels.warning.text = warn
+	_labels.warning.visible = not _help_panel.visible
 	_labels.crosshair.visible = camera_mode_name == "FPV" and not _help_panel.visible
 	var feed := PackedStringArray()
 	for f in _feed:

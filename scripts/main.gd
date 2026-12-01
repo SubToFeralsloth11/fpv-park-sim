@@ -17,13 +17,13 @@ const WARMUP_VIEWS := [
 	[Vector3(95, 3.5, 20), Vector3(140, 6, -5)],
 ]
 const TIPS := [
-	"Tap a key for a small correction, hold it for full stick.",
+	"Hold SHIFT with an arrow key to flip or roll. Let go and it levels itself.",
 	"Chop the throttle (Q) before a flip, catch it with throttle on the way out.",
 	"Lost? The arrow at the top of the OSD points home.",
 	"Upside down in the grass? E arms turtle mode, then push a stick.",
 	"Flying behind the concrete building weakens the video link.",
 	"N turns on the race course. Beat your best lap.",
-	"ANGLE mode (F) self-levels while you learn.",
+	"F switches HORIZON (easy) / ACRO (real freestyle) / ANGLE (no flips).",
 	"ESC opens the menu: rates, camera tilt, FOV, wind, video mode and more.",
 ]
 
@@ -39,6 +39,7 @@ const BINDINGS := {
 	"pause": [KEY_ESCAPE], "graphics": [KEY_V],
 	"spawn": [KEY_P], "recover": [KEY_B], "race": [KEY_N],
 	"fullscreen": [KEY_F11], "screenshot": [KEY_F12],
+	"full_throw": [KEY_SHIFT], "throttle_mode": [KEY_M],
 }
 ## Render presets, cycled with V: screen-space/GI effects of the world's
 ## Environment, sun shadow cost, mesh LOD aggressiveness, and the highest 3D
@@ -109,6 +110,7 @@ var link_quality := 1.0
 var _link_target := 1.0
 var _link_tick := 0.0
 var _flash := 0.0
+var _flip_hint_shown := false
 var _chase_velocity := Vector3.ZERO
 var _impact_shake := 0.0  # decaying camera jolt after a knock
 
@@ -150,7 +152,9 @@ func _ready() -> void:
 	drone.flight_ended.connect(func(stats: Dictionary) -> void: osd.show_stats(stats, tricks.counts.duplicate()))
 	drone.arm_changed.connect(func(on: bool) -> void:
 		if on:
-			tricks.reset())
+			tricks.reset()
+			if osd.help_visible():
+				osd.toggle_help())
 	drone.crashed.connect(func(_s: float) -> void: _flash = 1.0)
 	drone.impacted.connect(func(speed: float) -> void: _impact_shake = maxf(_impact_shake, clampf(speed / 8.0, 0.0, 1.0)))
 
@@ -337,6 +341,7 @@ func _fallback_world() -> Node3D:
 func _apply_settings() -> void:
 	var s := settings
 	drone.model.mode = s.get_value("flight_mode")
+	drone.auto_hover = s.get_value("auto_hover")
 	drone.model.apply_rate_preset(s.get_value("rate_preset"))
 	drone.model.airmode = s.get_value("airmode")
 	drone.sticks.ramp_time = s.get_value("stick_ramp")
@@ -360,6 +365,7 @@ func _apply_settings() -> void:
 func _save_settings() -> void:
 	var s := settings
 	s.set_value("flight_mode", int(drone.model.mode))
+	s.set_value("auto_hover", drone.auto_hover)
 	s.set_value("rate_preset", drone.model.rate_preset)
 	s.set_value("airmode", drone.model.airmode)
 	s.set_value("stick_ramp", drone.sticks.ramp_time)
@@ -377,8 +383,10 @@ func _save_settings() -> void:
 func _build_menu() -> void:
 	var s := settings
 	menu.add_action("Resume", func() -> void: menu.close())
-	menu.add_option("Flight mode", func() -> String: return "ACRO" if drone.model.mode == FlightModel.Mode.ACRO else "ANGLE",
-		func(_d: int) -> void: _toggle_flight_mode())
+	menu.add_option("Flight mode", func() -> String: return drone.model.mode_name(),
+		func(d: int) -> void: _cycle_flight_mode(d))
+	menu.add_option("Throttle", func() -> String: return _throttle_mode_name(),
+		func(_d: int) -> void: _toggle_auto_hover())
 	menu.add_option("Airmode", func() -> String: return _on_off(drone.model.airmode),
 		func(_d: int) -> void: drone.model.airmode = not drone.model.airmode)
 	menu.add_option("Rates", func() -> String: return drone.model.rate_preset_name(),
@@ -475,8 +483,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		_open_menu()
 	elif event.is_action_pressed("arm"):
 		drone.toggle_arm()
-		if drone.armed and osd.help_visible():
-			osd.toggle_help()
 	elif event.is_action_pressed("reset"):
 		drone.reset_to_spawn()
 		race.restart()
@@ -487,7 +493,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("race"):
 		_toggle_race()
 	elif event.is_action_pressed("flight_mode"):
-		_toggle_flight_mode()
+		_cycle_flight_mode(1)
+		osd.notify(drone.model.mode_name() + " MODE")
+	elif event.is_action_pressed("throttle_mode"):
+		_toggle_auto_hover()
+		osd.notify("THROTTLE " + _throttle_mode_name())
 	elif event.is_action_pressed("camera"):
 		_set_camera((camera_mode + 1) % CAMERA_NAMES.size())
 	elif event.is_action_pressed("uptilt"):
@@ -510,10 +520,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		_screenshot()
 
 
-func _toggle_flight_mode() -> void:
+## HORIZON (self-levels, full stick flips) -> ACRO -> ANGLE.
+func _cycle_flight_mode(d: int) -> void:
 	var m := drone.model
-	m.mode = FlightModel.Mode.ANGLE if m.mode == FlightModel.Mode.ACRO else FlightModel.Mode.ACRO
+	m.mode = posmod(m.mode + d, FlightModel.Mode.size()) as FlightModel.Mode
 	m.reset_controller()
+
+
+func _toggle_auto_hover() -> void:
+	drone.auto_hover = not drone.auto_hover
+
+
+func _throttle_mode_name() -> String:
+	return "AUTO-HOVER" if drone.auto_hover else "MANUAL"
 
 
 func _toggle_race() -> void:
@@ -678,6 +697,11 @@ func _physics_process(delta: float) -> void:
 		return
 	tricks.update(delta, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
 		drone.global_position, drone.linear_velocity, drone.model.ground_distance)
+	# First flight high enough to flip and nothing tried yet: say how.
+	if not _flip_hint_shown and drone.model.mode == FlightModel.Mode.HORIZON and drone.flight_time > 4.0 \
+			and drone.global_position.y - drone.spawn_transform.origin.y > 6.0 and tricks.total() == 0:
+		_flip_hint_shown = true
+		osd.notify("TRY A FLIP: hold SHIFT + DOWN arrow, let go when it comes round", 6.0)
 
 
 func _process(delta: float) -> void:
@@ -720,7 +744,7 @@ func _process(delta: float) -> void:
 	ambience.indoors = 1.0 if camera_mode != 2 and drone.indoors() else 0.0
 	osd.link_quality = link_quality
 	overlay.link_quality = link_quality
-	overlay.show_horizon = drone.model.mode == FlightModel.Mode.ANGLE and camera_mode == 0 and not osd.panel_open() and not menu.visible
+	overlay.show_horizon = drone.model.mode != FlightModel.Mode.ACRO and camera_mode == 0 and not osd.panel_open() and not menu.visible
 	osd.gaps_text = "GAPS %d/%d" % [gaps.found_count(), gaps.total()] if gaps.total() > 0 else ""
 	if race.active:
 		var best := "  BEST " + _lap_string(race.best_lap) if race.best_lap > 0.0 else ""

@@ -37,6 +37,12 @@ var arm_block_reason := ""
 var arm_block_timer := 0.0
 ## Optional {throttle, yaw, pitch, roll} used instead of the keyboard (tests, demos).
 var stick_override: Variant = null
+## Auto-hover throttle for beginners: W climbs, S sinks, letting go holds the
+## height, and tilting adds thrust so flying forward doesn't lose height. Off =
+## a real radio's throttle that stays where you leave it.
+var auto_hover := true
+var climb_speed := 5.0  # m/s while W is held
+var sink_speed := 3.0  # m/s while S is held
 var spawn_transform := Transform3D.IDENTITY
 ## Chipped props from harder knocks (can be turned off in the menu).
 var prop_damage_enabled := true
@@ -69,6 +75,7 @@ var _wind_noise := FastNoiseLite.new()
 var _wind_time := 0.0
 var _shelter := 0.0  # 1 when something overhead blocks the breeze (indoors)
 var _shelter_tick := 0
+var _hover_i := 0.0  # auto-hover integral (m/s), soaks up model error and wind
 
 
 func _ready() -> void:
@@ -248,13 +255,23 @@ func _physics_process(delta: float) -> void:
 		_pitch = stick_override.get("pitch", 0.0)
 		_roll = stick_override.get("roll", 0.0)
 	else:
-		sticks.update(delta,
-			Input.is_action_pressed("throttle_up"), Input.is_action_pressed("throttle_down"),
+		var up := Input.is_action_pressed("throttle_up")
+		var down := Input.is_action_pressed("throttle_down")
+		if auto_hover and not armed and Input.is_action_just_pressed("throttle_up"):
+			toggle_arm()  # W takes off: arms first
+		sticks.cruise_limit = FlightModel.HORIZON_LEVEL_STICK if model.mode == FlightModel.Mode.HORIZON else 1.0
+		sticks.update(delta, up, down,
 			Input.is_action_pressed("yaw_left"), Input.is_action_pressed("yaw_right"),
 			Input.is_action_pressed("pitch_forward"), Input.is_action_pressed("pitch_back"),
 			Input.is_action_pressed("roll_left"), Input.is_action_pressed("roll_right"),
-			Input.is_action_pressed("punch"), Input.is_action_pressed("cut"))
+			Input.is_action_pressed("punch"), Input.is_action_pressed("cut"),
+			Input.is_action_pressed("full_throw"))
 		_throttle = sticks.throttle_out
+		if auto_hover and not (Input.is_action_pressed("punch") or Input.is_action_pressed("cut")):
+			_throttle = _assisted_throttle(delta, up, down)
+			# Keep the radio in step so punch/chop and MANUAL carry on from here.
+			sticks.throttle = _throttle
+			sticks.throttle_out = _throttle
 		_yaw = sticks.yaw
 		_pitch = sticks.pitch
 		_roll = sticks.roll
@@ -346,6 +363,27 @@ func worst_prop() -> float:
 
 func current_sticks() -> Vector4:
 	return Vector4(_throttle, _yaw, _pitch, _roll)
+
+
+## Auto-hover: a vertical-speed controller that works out the thrust for the
+## wanted climb rate and divides by the tilt. On its side or upside down it
+## idles the motors, the way a pilot chops throttle through a flip, then catches
+## the drop as the quad comes back upright.
+func _assisted_throttle(delta: float, up: bool, down: bool) -> float:
+	if not armed or model.turtle:
+		_hover_i = 0.0
+		return 0.0
+	var tilt := global_basis.y.y
+	var spin := global_basis.transposed() * angular_velocity
+	if tilt < 0.3 or Vector2(spin.x, spin.z).length() > 4.0:
+		return 0.0  # flipping or rolling: chop, then catch it once it stops
+	var target := climb_speed * float(up) - sink_speed * float(down)
+	if model.ground_distance < 2.0:
+		target = maxf(target, -1.2)  # touch down gently
+	var err := target - linear_velocity.y
+	_hover_i = clampf(_hover_i + err * delta, -2.0, 2.0)
+	var accel := clampf(3.0 * err + 1.5 * _hover_i, -9.0, 25.0)
+	return model.throttle_for_thrust(model.mass * (9.8 + accel) / tilt)
 
 
 func _update_wind(delta: float) -> void:

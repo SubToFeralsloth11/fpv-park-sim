@@ -6,18 +6,22 @@ Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 
 ## Controls
 
+Quick start: hold W to take off, fly with the arrow keys, turn with A / D. For a flip, climb high, hold SHIFT and an arrow key (SHIFT + Down is a backflip) and let go of the arrow when the quad comes round; it levels itself.
+
 | Key | Action |
 | --- | --- |
-| W / S | Throttle up / down. It stays where you leave it, like a real radio |
+| W / S | AUTO-HOVER (default): climb / sink, let go to hold the height. MANUAL: throttle up / down, it stays where you leave it like a real radio |
 | A / D | Yaw left / right |
 | Up / Down (or I / K) | Pitch forward / back |
 | Left / Right (or J / L) | Roll left / right |
+| Shift (hold) | Full stick throw in HORIZON mode: with an arrow key it flips or rolls the quad |
 | Space (hold) | Punch to full throttle |
 | Q (hold) | Chop throttle to zero (for flips and dives) |
-| E | Arm / disarm. Throttle must be low to arm |
+| E | Arm / disarm. Throttle must be low to arm. With AUTO-HOVER, W arms too |
 | R | Reset to the launch pad with a fresh battery |
 | E (upside down) | Turtle mode: props spin backwards, push a stick to flip the quad back over |
-| F | Flight mode: ACRO (rate mode, no self-levelling) / ANGLE (self-levelling) |
+| F | Flight mode: HORIZON (default: self-levels, a full stick throw flips) / ACRO (rate mode, no self-levelling) / ANGLE (self-levelling, no flips) |
+| M | Throttle: AUTO-HOVER / MANUAL |
 | G | Rate preset: smooth / freestyle / snappy |
 | [ / ] | Stick speed: how fast a held key travels to full stick |
 | C | Camera: FPV / chase / line of sight from the pilot spot |
@@ -30,9 +34,9 @@ Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 | ESC | Pause menu with settings (saved between runs) |
 | F11 / F12 | Fullscreen / screenshot (saved to the Godot user folder) |
 
-The pause menu also sets airmode, camera FOV, HD digital or analog video, fisheye strength, wind (calm, breeze, gusty), prop damage, the on-screen stick overlay, volume and ambience. The menu opens by itself when the window loses focus, so keys can't get stuck.
+The pause menu also sets flight mode, throttle mode, airmode, camera FOV, HD digital or analog video, fisheye strength, wind (calm, breeze, gusty), prop damage, the on-screen stick overlay, volume and ambience. When the game runs in its own window, the menu opens by itself if the window loses focus, so keys can't get stuck.
 
-Each stick key works like an analog stick. A tap gives a small correction and holding moves it further, reaching full stick after about 0.28 s, so flips come from holding the stick, not from a trick button. A power loop is: punch, pitch back and hold, then chop throttle over the top and catch the quad on the way out.
+Each stick key works like an analog stick. A tap gives a small correction and holding moves it further, reaching full stick after about 0.28 s. In HORIZON a held arrow stops at 60% stick, which is the full self-levelled tilt; holding Shift lets it go to full stick, where the self-levelling fades out and the quad rotates at acro rates. In ACRO the arrow alone reaches full stick. Either way a flip lasts as long as you hold the stick, so it comes from holding the stick, not from a trick button. AUTO-HOVER cuts the throttle while the quad is flipping or on its side and catches it when it comes back upright. A power loop is: punch, pitch back and hold, then chop throttle over the top and catch the quad on the way out.
 
 ## Flight model
 

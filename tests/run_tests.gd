@@ -27,6 +27,7 @@ func _run() -> void:
 	_test_flip()
 	_test_airmode_at_zero_throttle()
 	_test_angle_mode_levels()
+	_test_horizon_mode()
 	_test_top_speed()
 	_test_battery_sag()
 	_test_keyboard_sticks()
@@ -36,6 +37,7 @@ func _run() -> void:
 	_test_tricks()
 	_test_settings_roundtrip()
 	await _test_physics_integration()
+	await _test_auto_hover()
 	await _test_fly_into_buildings()
 	print("\n%d checks, %d failed" % [checks, failures])
 	quit(1 if failures > 0 else 0)
@@ -336,6 +338,100 @@ func _test_physics_integration() -> void:
 	await _physics(60)
 	check(drone.global_basis.y.y > 0.95 and drone.global_position.distance_to(Vector3(5, 0, 0)) < 1.0,
 		"recover puts the quad upright in place")
+	root.queue_free()
+
+
+func _test_horizon_mode() -> void:
+	print("horizon mode")
+	var m := FlightModel.new()
+	m.mode = FlightModel.Mode.HORIZON
+	var b := Body.new()
+	var t := hover_throttle()
+	var max_tilt := 0.0
+	for _i in 480:
+		sim(m, b, t, 0, FlightModel.HORIZON_LEVEL_STICK, 0)
+		max_tilt = maxf(max_tilt, rad_to_deg(acos(clampf(b.basis.y.y, -1, 1))))
+	check(absf(max_tilt - m.angle_max_deg) < 5.0, "cruise stick tilts to the angle limit without flipping (%.0f deg)" % max_tilt)
+	b = Body.new()
+	m.reset_controller()
+	var turned := 0.0
+	var steps := 0
+	while turned < TAU and steps < 480:
+		sim(m, b, 0.0, 0, -1.0, 0)
+		turned += body_rate(b).x * DT
+		steps += 1
+	print("    full stick back: 360 deg in %.2f s" % (steps * DT))
+	check(turned >= TAU, "full stick back flips all the way round")
+	b.basis = Basis(Vector3.BACK, PI * 0.9)  # let go nearly upside down
+	b.w = Vector3.ZERO
+	m.reset_controller()
+	for _i in 480:
+		sim(m, b, t, 0, 0, 0)
+	check(b.basis.y.y > 0.98, "letting go upside down levels itself in 2 s")
+
+
+## Keyboard path of the real quad: W arms and climbs, hands off holds height,
+## cruise stick flies forward without losing it, SHIFT throws a flip.
+func _test_auto_hover() -> void:
+	print("auto-hover")
+	load("res://scripts/main.gd").register_bindings()
+	var root := Node3D.new()
+	get_root().add_child(root)
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	var fb := BoxShape3D.new()
+	fb.size = Vector3(400, 2, 400)
+	floor_shape.shape = fb
+	floor_shape.position.y = -1.0
+	floor_body.add_child(floor_shape)
+	root.add_child(floor_body)
+	var drone: Drone = load("res://scenes/drone.tscn").instantiate()
+	root.add_child(drone)
+	drone.set_spawn(Transform3D.IDENTITY)
+	drone.model.mode = FlightModel.Mode.HORIZON
+	drone.auto_hover = true
+	await _physics(60)
+	Input.action_press("throttle_up")
+	await _physics(240)
+	Input.action_release("throttle_up")
+	check(drone.armed, "W arms the quad")
+	check(drone.global_position.y > 2.5, "holding W climbs (%.1f m)" % drone.global_position.y)
+	await _physics(480)
+	var y0 := drone.global_position.y
+	await _physics(240)
+	print("    hands off: drift %.2f m, vy %.2f m/s" % [drone.global_position.y - y0, drone.linear_velocity.y])
+	check(absf(drone.global_position.y - y0) < 0.3, "hands off holds the height")
+	Input.action_press("pitch_forward")
+	await _physics(480)
+	Input.action_release("pitch_forward")
+	print("    cruising: %.1f m forward, height change %.2f m, up.y %.2f" % [-drone.global_position.z, drone.global_position.y - y0, drone.global_basis.y.y])
+	check(-drone.global_position.z > 10.0 and absf(drone.global_position.y - y0) < 1.5, "cruise stick flies forward and keeps the height")
+	check(drone.global_basis.y.y > 0.0, "cruise stick alone never flips")
+	for _i in 240 * 8:
+		await physics_frame
+		if drone.linear_velocity.length() < 1.0:
+			break
+	print("    before the flip: %.1f m/s at %.1f m" % [drone.linear_velocity.length(), drone.global_position.y])
+	var tricks := TrickDetector.new()
+	var called := []
+	tricks.trick.connect(func(n: String) -> void: called.append(n))
+	Input.action_press("full_throw")
+	Input.action_press("pitch_back")
+	for _i in 240:
+		await physics_frame
+		tricks.update(DT, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
+			drone.global_position, drone.linear_velocity, drone.model.ground_distance)
+		if not called.is_empty():
+			break
+	Input.action_release("pitch_back")
+	Input.action_release("full_throw")
+	for _i in 240:
+		await physics_frame
+		tricks.update(DT, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
+			drone.global_position, drone.linear_velocity, drone.model.ground_distance)
+	print("    SHIFT+DOWN: %s, up.y %.2f, armed %s" % [called, drone.global_basis.y.y, drone.armed])
+	check(called.has("BACKFLIP"), "SHIFT + DOWN does a backflip")
+	check(drone.armed and drone.global_basis.y.y > 0.95, "lands the flip level and still flying")
 	root.queue_free()
 
 

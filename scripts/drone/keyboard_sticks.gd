@@ -14,6 +14,9 @@ var throttle_fast_rate := 0.95  # throttle per second after holding throttle_acc
 var throttle_accel_time := 0.5
 var throttle_follow_time := 0.03
 var punch_time := 0.05  # time constant of punch (full) / cut (zero) throttle
+## Pitch/roll travel when the full-throw key isn't held. 1 = keys alone reach full
+## stick; HORIZON lowers it so cruising stays level and SHIFT throws for flips.
+var cruise_limit := 1.0
 
 var throttle := 0.0  # remembered throttle position
 var throttle_out := 0.0  # what the radio sends: throttle with punch/cut applied
@@ -39,10 +42,11 @@ func reset() -> void:
 
 func update(dt: float, throttle_up: bool, throttle_down: bool, yaw_left: bool, yaw_right: bool,
 		pitch_forward: bool, pitch_back: bool, roll_left: bool, roll_right: bool,
-		punch: bool, cut: bool) -> void:
+		punch: bool, cut: bool, full_throw := false) -> void:
+	var reach := 1.0 if full_throw else cruise_limit
 	yaw = _axis(0, dt, int(yaw_right) - int(yaw_left), yaw)
-	pitch = _axis(1, dt, int(pitch_forward) - int(pitch_back), pitch)
-	roll = _axis(2, dt, int(roll_right) - int(roll_left), roll)
+	pitch = _axis(1, dt, int(pitch_forward) - int(pitch_back), pitch, reach)
+	roll = _axis(2, dt, int(roll_right) - int(roll_left), roll, reach)
 
 	var dir := int(throttle_up) - int(throttle_down)
 	if dir != 0:
@@ -65,7 +69,7 @@ func update(dt: float, throttle_up: bool, throttle_down: bool, yaw_left: bool, y
 		throttle_out = target
 
 
-func _axis(i: int, dt: float, dir: int, value: float) -> float:
+func _axis(i: int, dt: float, dir: int, value: float, reach := 1.0) -> float:
 	if dir == 0:
 		_hold_time[i] = 0.0
 		_hold_dir[i] = 0
@@ -75,5 +79,5 @@ func _axis(i: int, dt: float, dir: int, value: float) -> float:
 		_hold_dir[i] = dir
 		_hold_time[i] = 0.0
 	_hold_time[i] += dt
-	var target := dir * pow(minf(_hold_time[i] / ramp_time, 1.0), ramp_curve)
+	var target := dir * pow(minf(_hold_time[i] / ramp_time, 1.0), ramp_curve) * reach
 	return value + (target - value) * (1.0 - exp(-dt / follow_time))
