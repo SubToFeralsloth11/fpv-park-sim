@@ -353,6 +353,21 @@ func _test_fly_into_buildings() -> void:
 	var drone: Drone = load("res://scenes/drone.tscn").instantiate()
 	world.add_child(drone)
 	drone.model.mode = FlightModel.Mode.ANGLE
+	var gaps := GapTracker.new()
+	world.add_child(gaps)
+	gaps.setup(drone, PackedStringArray())
+	var flown: Array[String] = []
+	gaps.gap_flown.connect(func(n: String, _first: bool) -> void: flown.append(n))
+	var race := RaceCourse.new()
+	world.add_child(race)
+	race.setup(drone, 0.0)
+	var passed: Array[int] = []
+	race.gate_passed.connect(func(i: int, _total: int) -> void: passed.append(i))
+	print("    %d gaps, %d race gates" % [gaps.total(), race.gate_count()])
+	check(gaps.total() >= 12 and race.gate_count() >= 8, "the world has freestyle gaps and a race course")
+	# Gate 5 sits in the bando loading door: arm the course as if gates 1-4 were done.
+	race.set_active(true)
+	race.next_gate = 4
 	# name, start outside, flight direction, distance to count as inside, height
 	var routes := [
 		["pavilion south door", Vector3(26.5, 0, -14), Vector3.FORWARD, 10.0, 1.6],
@@ -381,6 +396,9 @@ func _test_fly_into_buildings() -> void:
 				break
 		print("    %s: travelled %.1f m, y=%.1f, crashed=%s" % [r[0], travelled, drone.global_position.y, drone.is_crashed])
 		check(not drone.is_crashed and travelled > r[3], "flies in through the " + r[0])
+	print("    gaps called: %s, gates passed: %s" % [flown, passed])
+	check(flown.has("Pavilion south door") and flown.has("Bando loading door"), "flying through doorways calls the gaps")
+	check(passed.has(4), "the race gate in the bando door registers a pass")
 	world.queue_free()
 
 
