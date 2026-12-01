@@ -6,6 +6,15 @@ const WORLD_SCENE := "res://scenes/world.tscn"
 const DRONE_SCENE := preload("res://scenes/drone.tscn")
 const LENS_SHADER := preload("res://shaders/fpv/fpv_lens.gdshader")
 const CAMERA_NAMES := ["FPV", "CHASE", "LOS"]
+## Shader warm-up viewpoints (from, look at): park, pond, both buildings inside.
+const WARMUP_VIEWS := [
+	[Vector3(25, 28, 70), Vector3(-5, 0, -22)], [Vector3(0, 1.5, 40), Vector3(0, 2.5, -20)],
+	[Vector3(-24, 2, 36), Vector3(-52, 0, 16)], [Vector3(-26, 2.5, -4), Vector3(-30, 4.5, -30)],
+	[Vector3(-19, 1.4, -23.5), Vector3(-40, 1, -34)], [Vector3(-17.5, 5, -37), Vector3(-42, 4.6, -24)],
+	[Vector3(-43, 8.6, -22.5), Vector3(-18, 8.2, -37)], [Vector3(30, 2.5, -2), Vector3(28, 3.5, -28)],
+	[Vector3(24, 1.8, -24.5), Vector3(24.5, 8, -30.5)], [Vector3(20, 6.1, -33.8), Vector3(36, 5.5, -22.5)],
+	[Vector3(95, 3.5, 20), Vector3(140, 6, -5)],
+]
 
 const BINDINGS := {
 	"throttle_up": [KEY_W], "throttle_down": [KEY_S],
@@ -31,8 +40,9 @@ const GRAPHICS := [
 	{"name": "ULTRA", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true, "sdfgi": true,
 		"splits": 4, "shadow_dist": 140.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "pcss": 0.5, "lod": 1.0},
 ]
-## Frame-rate lock. Dynamic resolution keeps the GPU inside the frame budget by
-## lowering the 3D render scale (FSR upscaled) instead of dropping frames.
+## Frame-rate floor. Vsync paces frames; dynamic resolution lowers the 3D render
+## scale (FSR upscaled) instead of letting a frame miss its 60 fps slot. No
+## max_fps cap: its sleep-based limiter misses vsync slots on 120 Hz panels.
 const TARGET_FPS := 60
 const MIN_RENDER_SCALE := 0.5
 const LATE_FRAME := 1.15 / TARGET_FPS  # s; a frame this long missed its slot
@@ -47,6 +57,8 @@ var _late_frames := 0
 var _stable_time := 0.0
 var _ceiling := 1.0  # a scale that recently ran late
 var _ceiling_timer := 0.0
+var _last_frame_usec := 0
+var _warming := true
 
 var world: Node3D
 var drone: Drone
@@ -143,7 +155,6 @@ func _ready() -> void:
 	view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
 	view.audio_listener_enable_3d = true
 	add_child(view)
-	Engine.max_fps = TARGET_FPS
 	view_camera = Camera3D.new()
 	view_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	view.add_child(view_camera)
@@ -176,6 +187,13 @@ func _ready() -> void:
 	_set_camera(0)
 	_place_chase_camera(1.0)
 	apply_graphics(graphics)
+	# Render every area once behind the loading screen so shaders and pipelines
+	# compile now instead of stuttering the first time you fly somewhere.
+	for v: Array in WARMUP_VIEWS:
+		view_camera.global_transform = Transform3D(Basis.IDENTITY, v[0]).looking_at(v[1], Vector3.UP)
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_warming = false
 	loading.queue_free()
 
 
@@ -234,7 +252,7 @@ func _fallback_world() -> Node3D:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_echo() or osd == null:
+	if event.is_echo() or _warming:
 		return
 	if event.is_action_pressed("pause"):
 		get_tree().paused = not get_tree().paused
@@ -298,14 +316,18 @@ func apply_graphics(index: int) -> void:
 
 ## Keeps the locked 60 fps by steering the 3D render scale from frame timing
 ## (Metal gives no GPU timestamps here): drop resolution as soon as frames run
-## late, creep back up after a few clean seconds, and remember a scale that was
+## late, creep back up after four clean seconds, and remember a scale that was
 ## too expensive for a while so it doesn't oscillate. Changes are coarse and
 ## rate-limited because each one reallocates the render buffers.
 func _update_dynamic_resolution(delta: float) -> void:
 	if not dynamic_resolution:
 		return
+	# Real wall-clock frame time: `delta` is smoothed and can hide missed frames.
+	var now := Time.get_ticks_usec()
+	var frame_time := (now - _last_frame_usec) / 1e6 if _last_frame_usec > 0 else delta
+	_last_frame_usec = now
 	_window_frames += 1
-	if delta > LATE_FRAME:
+	if frame_time > LATE_FRAME:
 		_late_frames += 1
 	_window_time += delta
 	_scale_cooldown -= delta
@@ -319,7 +341,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 	if _scale_cooldown > 0.0:
 		return  # the window still contains the hitch of the last change
 	var max_scale: float = GRAPHICS[graphics].scale
-	if late_share > 0.1:
+	if late_share > 0.05:  # two or more missed frames in half a second
 		_stable_time = 0.0
 		if render_scale > MIN_RENDER_SCALE:
 			_ceiling = render_scale
@@ -328,7 +350,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 	elif late_share == 0.0:
 		_stable_time += 0.5
 		var limit := max_scale if _ceiling_timer <= 0.0 else minf(max_scale, _ceiling - 0.05)
-		if _stable_time >= 3.0 and render_scale < limit - 0.001:
+		if _stable_time >= 4.0 and render_scale < limit - 0.001:
 			_stable_time = 0.0
 			_set_render_scale(minf(render_scale + 0.05, limit))
 	else:
@@ -357,7 +379,7 @@ func _set_camera(mode: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if osd == null:
+	if _warming:
 		return  # still loading
 	var t := drone.get_global_transform_interpolated()
 	match camera_mode:

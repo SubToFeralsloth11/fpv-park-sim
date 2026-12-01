@@ -59,7 +59,10 @@ func _run() -> void:
 			var fps := frames / ((last - t0) / 1e6)
 			var late_pct := 100.0 * late / frames
 			worst_late = maxf(worst_late, late_pct)
-			line += "  %s=%.0ffps late=%.0f%% res=%.2f" % [s[0], fps, late_pct, main.render_scale]
+			line += "  %s=%.0ffps late=%.0f%% res=%.2f cpu=%.1f/%.1fms draws=%d" % [s[0], fps, late_pct, main.render_scale,
+				Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
 		print(line)
 	print("WORST late-frame share: %.1f%%" % worst_late)
 	quit(0)
