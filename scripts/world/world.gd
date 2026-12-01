@@ -1,0 +1,69 @@
+extends Node3D
+## Builds the park at load: terrain, grass, trees, buildings, props, city backdrop.
+## Static nodes (environment, sun, spawn/pilot markers) live in world.tscn.
+
+var terrain: WorldTerrain
+
+
+func _ready() -> void:
+	var t0 := Time.get_ticks_msec()
+	terrain = WorldTerrain.new()
+	terrain.build(self)
+	var trees := WorldTrees.new()
+	trees.place(self, _tree_spots(), "Trees")
+	WorldBuildings.new().build(self)
+	WorldProps.new().build(self, terrain)
+	print("World built in %d ms" % (Time.get_ticks_msec() - t0))
+
+
+func _tree_spots() -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	var out: Array = []
+	var taken: Array[Vector2] = []
+	# Park trees: scattered singles and groves, away from paths, plazas, buildings, pond, spawn.
+	var tries := 0
+	while out.size() < 120 and tries < 4000:
+		tries += 1
+		var p := Vector2(rng.randf_range(-124, 124), rng.randf_range(-124, 124))
+		if not _tree_ok(p, taken, 7.5):
+			continue
+		taken.append(p)
+		out.append([Vector3(p.x, terrain.height_at(p.x, p.y) - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.85, 1.2), rng.randi() % WorldTrees.VARIANTS, true])
+	# Dense tree belt round the park edge so there is no visible boundary.
+	var y := 128.0
+	var step := 6.5
+	var gz := -215.0
+	while gz < 215.0:
+		var gx := -215.0
+		while gx < 215.0:
+			var p := Vector2(gx + rng.randf_range(-2.8, 2.8), gz + rng.randf_range(-2.8, 2.8))
+			var edge := maxf(absf(p.x), absf(p.y))
+			if edge > y and not (absf(p.x) < 4.0 and edge < 150):  # keep a road gap visible
+				var h := terrain.height_at(p.x, p.y) if edge < WorldTerrain.HALF else 0.0
+				out.append([Vector3(p.x, h - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.9, 1.35), rng.randi() % WorldTrees.VARIANTS, edge < 150.0])
+			gx += step
+		gz += step
+	return out
+
+
+func _tree_ok(p: Vector2, taken: Array[Vector2], spacing: float) -> bool:
+	var s := terrain.splat_at(p.x, p.y)
+	if s.r > 0.05 or s.g > 0.05:
+		return false
+	if WorldTerrain.pond_d(p.x, p.y) < 1.35:
+		return false
+	if p.distance_to(Vector2(0, 40)) < 20.0 or p.distance_to(Vector2(0, 52)) < 10.0:
+		return false
+	for r in [Rect2(-50, -46, 40, 34), Rect2(10, -40, 36, 26), Rect2(18, 10, 30, 26), Rect2(-16, -26, 32, 20), Rect2(14, 40, 28, 14)]:
+		if r.has_point(p):
+			return false
+	# Keep the paths' immediate edges clear (canopies overhang anyway).
+	for q in [Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(0, 2.5), Vector2(0, -2.5)]:
+		var s2 := terrain.splat_at(p.x + q.x, p.y + q.y)
+		if s2.r > 0.2 or s2.g > 0.2:
+			return false
+	for q in taken:
+		if q.distance_to(p) < spacing:
+			return false
+	return true
