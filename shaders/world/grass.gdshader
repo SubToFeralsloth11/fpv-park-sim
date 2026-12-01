@@ -69,4 +69,6 @@ void fragment() {
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.3;
 	BACKLIGHT = vec3(0.25, 0.32, 0.12) * hfac;
+	// Shade every blade (front or back) like the lawn surface: no dark back faces.
+	NORMAL = normalize(mix((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, NORMAL * (FRONT_FACING ? 1.0 : -1.0), 0.3));
 }
