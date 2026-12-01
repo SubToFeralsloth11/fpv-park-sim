@@ -145,7 +145,8 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 	var v := inv * (velocity - wind)
 	var vf := voltage / (cells * CELL_FULL)
 
-	var targets := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	# Four motors in a Vector4: a value type, so the 240 Hz loop allocates nothing.
+	var targets := Vector4.ZERO
 	if armed and turtle:
 		reset_controller()
 		# Reverse thrust of motor i (pushing along body -Y) twists the body about
@@ -251,51 +252,35 @@ func _pid(dt: float, w: Vector3, vf: float) -> Vector3:
 
 ## Airmode mixer: keeps full attitude authority at zero and full throttle by
 ## shifting the collective, roll/pitch take priority over yaw.
-func _mix(collective: float, u: Vector3) -> PackedFloat32Array:
+func _mix(collective: float, u: Vector3) -> Vector4:
 	var idle_f := motor_idle * motor_idle
 	var avail := 1.0 - idle_f
-	var rp := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
-	var yw := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var rp := Vector4.ZERO
+	var yw := Vector4.ZERO
 	for i in 4:
 		rp[i] = -MOTOR_POS[i].y * u.x + MOTOR_POS[i].x * u.z
 		yw[i] = MOTOR_YAW[i] * u.y
 	var span_rp := _span(rp)
 	if span_rp > avail:
-		var k := avail / span_rp
-		for i in 4:
-			rp[i] *= k
+		rp *= avail / span_rp
 		span_rp = avail
-	var out := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
-	for i in 4:
-		out[i] = rp[i] + yw[i]
+	var out := rp + yw
 	var span := _span(out)
 	if span > avail:
-		var ky := clampf((avail - span_rp) / (span - span_rp), 0.0, 1.0)
-		for i in 4:
-			out[i] = rp[i] + yw[i] * ky
-	var lo := INF
-	var hi := -INF
-	for i in 4:
-		out[i] += collective
-		lo = minf(lo, out[i])
-		hi = maxf(hi, out[i])
+		out = rp + yw * clampf((avail - span_rp) / (span - span_rp), 0.0, 1.0)
+	out += Vector4.ONE * collective
+	var lo := minf(minf(out.x, out.y), minf(out.z, out.w))
+	var hi := maxf(maxf(out.x, out.y), maxf(out.z, out.w))
 	var shift := 0.0
 	if lo < idle_f:
 		shift = idle_f - lo
 	elif hi > 1.0:
 		shift = 1.0 - hi
-	for i in 4:
-		out[i] = clampf(out[i] + shift, idle_f, 1.0)
-	return out
+	return (out + Vector4.ONE * shift).clamp(Vector4.ONE * idle_f, Vector4.ONE)
 
 
-func _span(values: PackedFloat32Array) -> float:
-	var lo := INF
-	var hi := -INF
-	for x in values:
-		lo = minf(lo, x)
-		hi = maxf(hi, x)
-	return hi - lo
+static func _span(v: Vector4) -> float:
+	return maxf(maxf(v.x, v.y), maxf(v.z, v.w)) - minf(minf(v.x, v.y), minf(v.z, v.w))
 
 
 func _update_battery(dt: float) -> void:

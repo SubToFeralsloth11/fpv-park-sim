@@ -23,6 +23,7 @@ Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 | C | Camera: FPV / chase / line of sight from the pilot spot |
 | T | FPV camera uptilt (0-45°) |
 | H | Help, ESC pause |
+| V | Graphics preset: performance / balanced / high / ultra (SDFGI) |
 
 Each stick key works like an analog stick. A tap gives a small correction and holding moves it further, reaching full stick after about 0.28 s, so flips come from holding the stick, not from a trick button. A power loop is: punch, pitch back and hold, then chop throttle over the top and catch the quad on the way out.
 
@@ -44,7 +45,11 @@ The quad is simulated, not animated:
 
 `godot --headless --path . -s res://tests/run_tests.gd` checks hover throttle, rate tracking, flip time, airmode, angle mode, top speed, battery sag, keyboard stick feel, and the real rigid body: arming rules, take-off, crashing into a wall, and reset.
 
-`godot --path . -s res://tests/capture_flight.gd` flies a short scripted hop and saves screenshots to `screenshots/`.
+`godot --path . -s res://tests/capture_flight.gd` flies a short scripted hop and saves screenshots to `screenshots/`. `godot --path . -s res://tests/bench_graphics.gd` prints the FPS of each graphics preset at four spots.
+
+## Graphics presets
+
+V cycles through the presets. PERFORMANCE is the default because it holds about 60 fps on the integrated GPU this was built on. BALANCED adds SSAO and glow. HIGH renders at full resolution and adds SSIL, screen-space reflections and volumetric fog. ULTRA adds SDFGI bounce light, which makes the building interiors look best.
 
 ## Credits
 

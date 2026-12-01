@@ -16,8 +16,37 @@ const BINDINGS := {
 	"arm": [KEY_E], "reset": [KEY_R], "flight_mode": [KEY_F], "camera": [KEY_C],
 	"uptilt": [KEY_T], "help": [KEY_H, KEY_F1], "rates": [KEY_G],
 	"stick_slower": [KEY_BRACKETLEFT], "stick_faster": [KEY_BRACKETRIGHT],
-	"pause": [KEY_ESCAPE],
+	"pause": [KEY_ESCAPE], "graphics": [KEY_V],
 }
+## Render presets, cycled with V: screen-space/GI effects of the world's
+## Environment, sun shadow cost, mesh LOD aggressiveness, and the highest 3D
+## resolution scale dynamic resolution may use.
+const GRAPHICS := [
+	{"name": "PERFORMANCE", "scale": 0.8, "ssao": false, "ssil": false, "glow": false, "ssr": false, "vfog": false, "sdfgi": false,
+		"splits": 2, "shadow_dist": 60.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, "pcss": 0.0, "lod": 2.0},
+	{"name": "BALANCED", "scale": 0.9, "ssao": true, "ssil": false, "glow": true, "ssr": false, "vfog": false, "sdfgi": false,
+		"splits": 4, "shadow_dist": 80.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "pcss": 0.0, "lod": 1.5},
+	{"name": "HIGH", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true, "sdfgi": false,
+		"splits": 4, "shadow_dist": 110.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, "pcss": 0.5, "lod": 1.0},
+	{"name": "ULTRA", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true, "sdfgi": true,
+		"splits": 4, "shadow_dist": 140.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "pcss": 0.5, "lod": 1.0},
+]
+## Frame-rate lock. Dynamic resolution keeps the GPU inside the frame budget by
+## lowering the 3D render scale (FSR upscaled) instead of dropping frames.
+const TARGET_FPS := 60
+const MIN_RENDER_SCALE := 0.5
+const LATE_FRAME := 1.15 / TARGET_FPS  # s; a frame this long missed its slot
+
+var graphics := 0
+var dynamic_resolution := true
+var render_scale := 1.0
+var _scale_cooldown := 0.0
+var _window_time := 0.0
+var _window_frames := 0
+var _late_frames := 0
+var _stable_time := 0.0
+var _ceiling := 1.0  # a scale that recently ran late
+var _ceiling_timer := 0.0
 
 var world: Node3D
 var drone: Drone
@@ -48,9 +77,29 @@ static func register_bindings() -> void:
 func _ready() -> void:
 	register_bindings()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# The park is generated on load; show something while it builds.
+	var loading := CanvasLayer.new()
+	loading.layer = 10
+	var label := Label.new()
+	label.text = "Building the park..."
+	label.add_theme_font_size_override("font_size", 28)
+	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.06, 0.07)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading.add_child(bg)
+	loading.add_child(label)
+	add_child(loading)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var started := Time.get_ticks_msec()
 	world = _load_world()
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
+	print("World built in %d ms" % (Time.get_ticks_msec() - started))
 
 	var spawn := Transform3D(Basis.IDENTITY, Vector3(0, 0.05, 0))
 	var spawn_node := get_tree().get_first_node_in_group("drone_spawn") as Node3D
@@ -94,6 +143,7 @@ func _ready() -> void:
 	view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
 	view.audio_listener_enable_3d = true
 	add_child(view)
+	Engine.max_fps = TARGET_FPS
 	view_camera = Camera3D.new()
 	view_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	view.add_child(view_camera)
@@ -125,6 +175,8 @@ func _ready() -> void:
 
 	_set_camera(0)
 	_place_chase_camera(1.0)
+	apply_graphics(graphics)
+	loading.queue_free()
 
 
 func _load_world() -> Node3D:
@@ -182,7 +234,7 @@ func _fallback_world() -> Node3D:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_echo():
+	if event.is_echo() or osd == null:
 		return
 	if event.is_action_pressed("pause"):
 		get_tree().paused = not get_tree().paused
@@ -215,6 +267,79 @@ func _unhandled_input(event: InputEvent) -> void:
 		drone.sticks.ramp_time = minf(drone.sticks.ramp_time + 0.04, 0.6)
 	elif event.is_action_pressed("stick_faster"):
 		drone.sticks.ramp_time = maxf(drone.sticks.ramp_time - 0.04, 0.08)
+	elif event.is_action_pressed("graphics"):
+		apply_graphics((graphics + 1) % GRAPHICS.size())
+
+
+func apply_graphics(index: int) -> void:
+	graphics = index
+	var g: Dictionary = GRAPHICS[index]
+	_ceiling_timer = 0.0
+	_set_render_scale(g.scale)
+	view.mesh_lod_threshold = g.lod
+	var envs := world.find_children("*", "WorldEnvironment", true, false)
+	if not envs.is_empty():
+		var env: Environment = (envs[0] as WorldEnvironment).environment
+		env.ssao_enabled = g.ssao
+		env.ssil_enabled = g.ssil
+		env.glow_enabled = g.glow
+		env.ssr_enabled = g.ssr
+		env.volumetric_fog_enabled = g.vfog
+		env.sdfgi_enabled = g.sdfgi
+	for node in world.find_children("*", "DirectionalLight3D", true, false):
+		var sun := node as DirectionalLight3D
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if g.splits == 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_max_distance = g.shadow_dist
+		sun.light_angular_distance = g.pcss
+	RenderingServer.directional_soft_shadow_filter_set_quality(g.soft)
+	RenderingServer.positional_soft_shadow_filter_set_quality(g.soft)
+	osd.graphics_name = g.name
+
+
+## Keeps the locked 60 fps by steering the 3D render scale from frame timing
+## (Metal gives no GPU timestamps here): drop resolution as soon as frames run
+## late, creep back up after a few clean seconds, and remember a scale that was
+## too expensive for a while so it doesn't oscillate. Changes are coarse and
+## rate-limited because each one reallocates the render buffers.
+func _update_dynamic_resolution(delta: float) -> void:
+	if not dynamic_resolution:
+		return
+	_window_frames += 1
+	if delta > LATE_FRAME:
+		_late_frames += 1
+	_window_time += delta
+	_scale_cooldown -= delta
+	_ceiling_timer -= delta
+	if _window_time < 0.5:
+		return
+	var late_share := float(_late_frames) / _window_frames
+	_window_time = 0.0
+	_late_frames = 0
+	_window_frames = 0
+	if _scale_cooldown > 0.0:
+		return  # the window still contains the hitch of the last change
+	var max_scale: float = GRAPHICS[graphics].scale
+	if late_share > 0.1:
+		_stable_time = 0.0
+		if render_scale > MIN_RENDER_SCALE:
+			_ceiling = render_scale
+			_ceiling_timer = 10.0
+			_set_render_scale(render_scale - (0.1 if late_share > 0.5 else 0.05))
+	elif late_share == 0.0:
+		_stable_time += 0.5
+		var limit := max_scale if _ceiling_timer <= 0.0 else minf(max_scale, _ceiling - 0.05)
+		if _stable_time >= 3.0 and render_scale < limit - 0.001:
+			_stable_time = 0.0
+			_set_render_scale(minf(render_scale + 0.05, limit))
+	else:
+		_stable_time = 0.0
+
+
+func _set_render_scale(scale: float) -> void:
+	render_scale = clampf(snappedf(scale, 0.05), MIN_RENDER_SCALE, GRAPHICS[graphics].scale)
+	view.scaling_3d_scale = render_scale
+	osd.render_scale = render_scale
+	_scale_cooldown = 0.6
 
 
 func _set_camera(mode: int) -> void:
@@ -232,6 +357,8 @@ func _set_camera(mode: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if osd == null:
+		return  # still loading
 	var t := drone.get_global_transform_interpolated()
 	match camera_mode:
 		1:
@@ -242,12 +369,17 @@ func _process(delta: float) -> void:
 				los_camera.look_at(t.origin, Vector3.UP)
 			var want := clampf(rad_to_deg(2.0 * atan(4.0 / maxf(dist, 0.1))), 8.0, 70.0)
 			los_camera.fov = lerpf(los_camera.fov, want, 1.0 - exp(-delta * 2.0))
-	var src: Camera3D = [drone.fpv_camera, chase_camera, los_camera][camera_mode]
+	var src: Camera3D = drone.fpv_camera
+	if camera_mode == 1:
+		src = chase_camera
+	elif camera_mode == 2:
+		src = los_camera
 	view_camera.global_transform = src.get_global_transform_interpolated()
 	view_camera.fov = src.fov
 	view_camera.near = src.near
 	view_camera.far = src.far
 	view_camera.cull_mask = src.cull_mask
+	_update_dynamic_resolution(delta)
 	# Onboard you hear the quad full blast; from the ground it fades with distance.
 	var dist_to_quad := view_camera.global_position.distance_to(t.origin)
 	drone.audio.distance_gain = 0.8 if camera_mode == 0 else clampf(3.0 / maxf(dist_to_quad, 3.0), 0.05, 1.0)

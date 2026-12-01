@@ -18,6 +18,7 @@ F  flight mode: ACRO (real FPV) / ANGLE (self-level)
 G  rates: smooth / freestyle / snappy    [ ]  stick speed slower / faster
 C  camera: FPV / chase / line of sight   T  FPV camera uptilt
 H  show / hide this help                 ESC  pause
+V  graphics: performance / balanced / high / ultra
 
 [b]Flips & rolls:[/b] punch up, chop throttle (Q), hold full roll or pitch until
 you come round, then catch it with throttle. Power loop: pitch back while
@@ -25,12 +26,15 @@ holding throttle. Acro does not self-level - that's what real quads do."""
 
 var drone: Drone
 var camera_mode_name := "FPV"
+var graphics_name := ""
+var render_scale := 1.0
 var _font := SystemFont.new()
 var _labels := {}
 var _help: RichTextLabel
 var _help_panel: PanelContainer
 var _blink := 0.0
 var _fps_timer := 0.0
+var _osd_timer := 0.0
 
 
 func _ready() -> void:
@@ -118,13 +122,24 @@ func _process(delta: float) -> void:
 	if drone == null:
 		return
 	_blink = fmod(_blink + delta, 1.0)
+	_fps_timer -= delta
+	if _fps_timer <= 0.0:
+		_fps_timer = 0.5
+		_labels.fps.text = "%d FPS  RES %d%%" % [Engine.get_frames_per_second(), int(round(render_scale * 100.0))]
+	# Text re-layout isn't free: refresh at 20 Hz like a real OSD, not every frame.
+	_osd_timer -= delta
+	if _osd_timer > 0.0:
+		return
+	_osd_timer = 0.05
 	var m := drone.model
 	var cell := m.voltage / m.cells
 	var mode_name := "TURTLE" if m.turtle and drone.armed else ("ACRO" if m.mode == FlightModel.Mode.ACRO else "ANGLE")
 	_labels.mode.text = mode_name + "  " + camera_mode_name
 	_labels.rates.text = "RATES %s  STICK %.2fs  TILT %d°" % [m.rate_preset_name(), drone.sticks.ramp_time, int(drone.uptilt_deg())]
 	_labels.battery.text = "%.1fV  %.2fV/c" % [m.voltage, cell]
-	_labels.battery.label_settings.font_color = Color(1, 0.3, 0.25) if cell < 3.5 and _blink < 0.5 else Color(1, 1, 1, 0.95)
+	var battery_color := Color(1, 0.3, 0.25) if cell < 3.5 and _blink < 0.5 else Color(1, 1, 1, 0.95)
+	if _labels.battery.label_settings.font_color != battery_color:
+		_labels.battery.label_settings.font_color = battery_color
 	_labels.mah.text = "%4d mAh  %3d A" % [int(m.mah_used), int(m.current)]
 	var t := int(drone.flight_time)
 	_labels.timer.text = "%02d:%02d" % [t / 60, t % 60]
@@ -132,7 +147,7 @@ func _process(delta: float) -> void:
 	_labels.throttle.text = "THR %3d%%" % int(round(sticks.x * 100.0))
 	_labels.speed.text = "%3d km/h" % int(drone.speed_kmh())
 	_labels.alt.text = "ALT %5.1f m" % (drone.global_position.y - drone.spawn_transform.origin.y + 0.08)
-	_labels.info.text = "TOP %d km/h" % int(drone.top_speed * 3.6)
+	_labels.info.text = "TOP %d km/h   GFX %s" % [int(drone.top_speed * 3.6), graphics_name]
 
 	var status := ""
 	if drone.is_crashed:
@@ -156,7 +171,4 @@ func _process(delta: float) -> void:
 	_labels.warning.text = warn
 	_labels.crosshair.visible = camera_mode_name == "FPV"
 
-	_fps_timer -= delta
-	if _fps_timer <= 0.0:
-		_fps_timer = 0.5
-		_labels.fps.text = "%d FPS" % Engine.get_frames_per_second()
+

@@ -15,8 +15,11 @@ func _run() -> void:
 	get_root().add_child(main)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://screenshots"))
 	await _frames(90)
-	await _shot("pad_fpv")
 	var drone: Drone = main.drone
+	if main.osd.help_visible():
+		main.osd.toggle_help()
+	drone.model.mode = FlightModel.Mode.ANGLE
+	await _shot("pad_fpv")
 	drone.stick_override = {"throttle": 0.0}
 	await _frames(3)
 	drone.toggle_arm()
@@ -36,12 +39,24 @@ func _run() -> void:
 	await _frames(30)
 	await _shot("hover_fpv")
 	print("drone at ", drone.global_position, " armed=", drone.armed, " crashed=", drone.is_crashed)
-	await _frames(90)
-	print("FPS fpv+lens=%d" % Engine.get_frames_per_second())
-	main.lens.visible = false
-	await _frames(90)
-	print("FPS fpv-nolens=%d" % Engine.get_frames_per_second())
-	main.lens.visible = true
+	await _frames(100)
+	print("FPS hover fpv=%d" % Engine.get_frames_per_second())
+	# Hover inside each building.
+	for spot in [["bando_f0", Vector3(-19, 1.2, -23.5), Vector3(-40, 1.0, -34)],
+			["bando_f1", Vector3(-17.5, 4.8, -37), Vector3(-42, 4.6, -24)],
+			["pav_ground", Vector3(26.5, 1.2, -22.2), Vector3(36, 1.6, -32)],
+			["pav_atrium", Vector3(24, 1.6, -24.5), Vector3(30, 6.0, -32)]]:
+		var from: Vector3 = spot[1]
+		var to: Vector3 = spot[2]
+		var flat := Vector3(to.x - from.x, 0, to.z - from.z).normalized()
+		drone.set_spawn(Transform3D(Basis.looking_at(flat, Vector3.UP), from))
+		drone.reset_to_spawn()
+		drone.stick_override = {"throttle": 0.0}
+		await _frames(4)
+		drone.toggle_arm()
+		drone.stick_override = {"throttle": 0.33}
+		await _frames(100)
+		await _shot(spot[0])
 	quit(0)
 
 
