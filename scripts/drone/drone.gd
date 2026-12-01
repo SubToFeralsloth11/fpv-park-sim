@@ -42,7 +42,8 @@ var stick_override: Variant = null
 ## a real radio's throttle that stays where you leave it.
 var auto_hover := true
 var climb_speed := 5.0  # m/s while W is held
-var sink_speed := 3.0  # m/s while S is held
+var sink_speed := 4.0  # m/s while S is held
+var fast_factor := 3.0  # SHIFT + W / S: 15 m/s up, 12 m/s down
 var spawn_transform := Transform3D.IDENTITY
 ## Chipped props from harder knocks (can be turned off in the menu).
 var prop_damage_enabled := true
@@ -268,7 +269,7 @@ func _physics_process(delta: float) -> void:
 			Input.is_action_pressed("full_throw"))
 		_throttle = sticks.throttle_out
 		if auto_hover and not (Input.is_action_pressed("punch") or Input.is_action_pressed("cut")):
-			_throttle = _assisted_throttle(delta, up, down)
+			_throttle = _assisted_throttle(delta, up, down, Input.is_action_pressed("full_throw"))
 			# Keep the radio in step so punch/chop and MANUAL carry on from here.
 			sticks.throttle = _throttle
 			sticks.throttle_out = _throttle
@@ -369,7 +370,7 @@ func current_sticks() -> Vector4:
 ## wanted climb rate and divides by the tilt. On its side or upside down it
 ## idles the motors, the way a pilot chops throttle through a flip, then catches
 ## the drop as the quad comes back upright.
-func _assisted_throttle(delta: float, up: bool, down: bool) -> float:
+func _assisted_throttle(delta: float, up: bool, down: bool, fast := false) -> float:
 	if not armed or model.turtle:
 		_hover_i = 0.0
 		return 0.0
@@ -377,9 +378,9 @@ func _assisted_throttle(delta: float, up: bool, down: bool) -> float:
 	var spin := global_basis.transposed() * angular_velocity
 	if tilt < 0.3 or Vector2(spin.x, spin.z).length() > 4.0:
 		return 0.0  # flipping or rolling: chop, then catch it once it stops
-	var target := climb_speed * float(up) - sink_speed * float(down)
-	if model.ground_distance < 2.0:
-		target = maxf(target, -1.2)  # touch down gently
+	var target := (climb_speed * float(up) - sink_speed * float(down)) * (fast_factor if fast else 1.0)
+	# Brake before the ground (6 m/s^2) so a fast drop still touches down gently.
+	target = maxf(target, -maxf(1.2, sqrt(12.0 * maxf(model.ground_distance - 0.3, 0.0))))
 	var err := target - linear_velocity.y
 	_hover_i = clampf(_hover_i + err * delta, -2.0, 2.0)
 	var accel := clampf(3.0 * err + 1.5 * _hover_i, -9.0, 25.0)
@@ -409,7 +410,7 @@ func _update_ground_distance() -> void:
 		return
 	_ground_tick = 3
 	var from := global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.2)
+	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 25.0)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	model.ground_distance = from.distance_to(hit.position) if not hit.is_empty() else INF

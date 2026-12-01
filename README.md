@@ -10,11 +10,11 @@ Quick start: hold W to take off, fly with the arrow keys, turn with A / D. For a
 
 | Key | Action |
 | --- | --- |
-| W / S | AUTO-HOVER (default): climb / sink, let go to hold the height. MANUAL: throttle up / down, it stays where you leave it like a real radio |
+| W / S | AUTO-HOVER (default): climb / sink, let go to hold the height; with Shift held, climb or drop three times faster (it brakes before the ground). MANUAL: throttle up / down, it stays where you leave it like a real radio |
 | A / D | Yaw left / right |
 | Up / Down (or I / K) | Pitch forward / back |
 | Left / Right (or J / L) | Roll left / right |
-| Shift (hold) | Full stick throw in HORIZON mode: with an arrow key it flips or rolls the quad |
+| Shift (hold) | Full stick throw in HORIZON mode: with an arrow key it flips or rolls the quad. With W / S in AUTO-HOVER: fast climb / drop |
 | Space (hold) | Punch to full throttle |
 | Q (hold) | Chop throttle to zero (for flips and dives) |
 | E | Arm / disarm. Throttle must be low to arm. With AUTO-HOVER, W arms too |

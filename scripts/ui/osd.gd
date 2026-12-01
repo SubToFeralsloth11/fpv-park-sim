@@ -7,7 +7,9 @@ extends Control
 const HELP := """[b]FPV PARK SIM - HOW TO FLY[/b]
 
 [b]1. Take off[/b]   hold W to climb, S to come down. Let go and it hovers.
-[b]2. Fly[/b]        arrow keys tilt and fly that way.  A / D turn left / right.
+               SHIFT + W / S: climb or drop fast (it brakes before the ground).
+[b]2. Fly[/b]        UP/DOWN arrows fly forward/back, LEFT/RIGHT slide sideways.
+               A / D turn left / right.
 [b]3. Flip![/b]      hold [b]SHIFT + an arrow[/b]: SHIFT+DOWN backflip, SHIFT+UP frontflip,
                SHIFT+LEFT/RIGHT roll. Let go of the arrow when it comes round:
                the quad levels itself. Climb high first.

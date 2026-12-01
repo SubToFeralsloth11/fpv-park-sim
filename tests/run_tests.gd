@@ -432,6 +432,21 @@ func _test_auto_hover() -> void:
 	print("    SHIFT+DOWN: %s, up.y %.2f, armed %s" % [called, drone.global_basis.y.y, drone.armed])
 	check(called.has("BACKFLIP"), "SHIFT + DOWN does a backflip")
 	check(drone.armed and drone.global_basis.y.y > 0.95, "lands the flip level and still flying")
+	Input.action_press("full_throw")
+	Input.action_press("throttle_up")
+	await _physics(480)
+	Input.action_release("throttle_up")
+	var top := drone.global_position.y
+	Input.action_press("throttle_down")
+	var fastest := 0.0
+	for _i in 240 * 8:
+		await physics_frame
+		fastest = minf(fastest, drone.linear_velocity.y)
+	Input.action_release("throttle_down")
+	Input.action_release("full_throw")
+	print("    SHIFT+W to %.1f m, SHIFT+S fastest %.1f m/s, landed y=%.2f crashed=%s" % [top, fastest, drone.global_position.y, drone.is_crashed])
+	check(top > 20.0 and fastest < -10.0, "SHIFT + W / S climb and drop fast")
+	check(not drone.is_crashed and drone.global_position.y < 0.3, "a fast drop brakes and lands softly")
 	root.queue_free()
 
 
