@@ -49,7 +49,7 @@ The quad is simulated, not animated:
 
 ## Graphics presets
 
-The game runs with vsync and never lets a frame miss its 60 fps slot. Dynamic resolution keeps it there: whenever a frame runs late it lowers the 3D render scale (down to 50%, upscaled with FSR), and it raises the scale again after a few seconds without late frames. The OSD shows the current scale as RES next to the FPS.
+The game runs with vsync and never lets a frame miss its 60 fps slot. Dynamic resolution keeps it there: whenever a frame runs late it lowers the 3D render scale (down to 50%, upscaled with FSR), and it raises the scale again after a few seconds without late frames. The OSD shows the current scale as RES next to the FPS. If frames still run late at 50%, the cost isn't resolution (SDFGI is the usual cause), so it drops to the next lower preset and says so on the OSD.
 
 V cycles through the presets. PERFORMANCE is the default: on the A18 Pro this was built on it runs at 67-107 fps with no late frames at the pad, the pond, the pavilion atrium and the bando. The higher presets look better but rely on dynamic resolution there. BALANCED adds SSAO and glow. HIGH renders at full resolution and adds SSIL, screen-space reflections and volumetric fog. ULTRA adds SDFGI bounce light, which makes the building interiors look best.
 

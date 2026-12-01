@@ -59,6 +59,7 @@ var _ceiling := 1.0  # a scale that recently ran late
 var _ceiling_timer := 0.0
 var _last_frame_usec := 0
 var _warming := true
+var _floor_late := 0.0  # seconds late while already at MIN_RENDER_SCALE
 
 var world: Node3D
 var drone: Drone
@@ -289,11 +290,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_graphics((graphics + 1) % GRAPHICS.size())
 
 
-func apply_graphics(index: int) -> void:
+## Switches preset. `keep_scale` keeps the current dynamic resolution (used when
+## stepping down automatically) instead of starting at the preset's maximum.
+func apply_graphics(index: int, keep_scale := false) -> void:
 	graphics = index
 	var g: Dictionary = GRAPHICS[index]
 	_ceiling_timer = 0.0
-	_set_render_scale(g.scale)
+	_set_render_scale(minf(render_scale, g.scale) if keep_scale else g.scale)
 	view.mesh_lod_threshold = g.lod
 	var envs := world.find_children("*", "WorldEnvironment", true, false)
 	if not envs.is_empty():
@@ -344,9 +347,19 @@ func _update_dynamic_resolution(delta: float) -> void:
 	if late_share > 0.05:  # two or more missed frames in half a second
 		_stable_time = 0.0
 		if render_scale > MIN_RENDER_SCALE:
+			_floor_late = 0.0
 			_ceiling = render_scale
 			_ceiling_timer = 10.0
-			_set_render_scale(render_scale - (0.1 if late_share > 0.5 else 0.05))
+			# The more frames missed, the bigger the step: converge within a couple of seconds.
+			_set_render_scale(render_scale - clampf(late_share * 0.3, 0.05, 0.2))
+		elif graphics > 0:
+			# Resolution is already at the floor: the cost isn't pixels (SDFGI,
+			# fog volumes, shadows), so step down to the next preset.
+			_floor_late += 0.5
+			if _floor_late >= 1.0:
+				_floor_late = 0.0
+				apply_graphics(graphics - 1, true)
+				osd.notify("GFX %s TO HOLD 60 FPS" % GRAPHICS[graphics].name)
 	elif late_share == 0.0:
 		_stable_time += 0.5
 		var limit := max_scale if _ceiling_timer <= 0.0 else minf(max_scale, _ceiling - 0.05)

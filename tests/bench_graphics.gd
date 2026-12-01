@@ -52,7 +52,7 @@ func _run() -> void:
 			var flying := await _measure(240)
 			worst_late = maxf(worst_late, maxf(hover.y, flying.y))
 			line += "  %s=%.0f/%.0ffps late=%.0f/%.0f%% res=%.2f" % [s[0], hover.x, flying.x, hover.y, flying.y, main.render_scale]
-		print(line)
+		print(line + "  (ended on %s)" % main.GRAPHICS[main.graphics].name)
 	print("WORST late-frame share: %.1f%%" % worst_late)
 	quit(0)
 

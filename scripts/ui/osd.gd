@@ -35,6 +35,8 @@ var _help_panel: PanelContainer
 var _blink := 0.0
 var _fps_timer := 0.0
 var _osd_timer := 0.0
+var _notice := ""
+var _notice_timer := 0.0
 
 
 func _ready() -> void:
@@ -81,6 +83,12 @@ func _ready() -> void:
 	_help.add_theme_font_size_override("bold_font_size", 16)
 	_help.text = HELP
 	_help_panel.add_child(_help)
+
+
+## Shows a short message in the warning slot for a few seconds.
+func notify(text: String) -> void:
+	_notice = text
+	_notice_timer = 3.0
 
 
 func toggle_help() -> void:
@@ -158,7 +166,10 @@ func _process(delta: float) -> void:
 	_labels.status.visible = status != "" and (_blink < 0.6 or not drone.is_crashed)
 
 	var warn := ""
-	if drone.arm_block_timer > 0.0:
+	_notice_timer -= 0.05
+	if _notice_timer > 0.0:
+		warn = _notice
+	elif drone.arm_block_timer > 0.0:
 		warn = "ARM BLOCKED: " + drone.arm_block_reason
 	elif drone.is_crashed:
 		warn = "Props broken.  R to reset"
