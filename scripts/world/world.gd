@@ -62,18 +62,6 @@ func _tree_spots() -> Array:
 				out.append([Vector3(p.x, h - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.9, 1.35), rng.randi() % WorldTrees.VARIANTS, false])
 			gx += step
 		gz += step
-	# Second, staggered belt row (offset half a cell) to close sight gaps between trunks.
-	gz = -170.0 + step * 0.5
-	while gz < 170.0:
-		var gx := -170.0 + step * 0.5
-		while gx < 170.0:
-			var p := Vector2(gx + rng.randf_range(-2.5, 2.5), gz + rng.randf_range(-2.5, 2.5))
-			var edge := maxf(absf(p.x), absf(p.y))
-			if edge > 140.0 and edge < 158.0 and not (absf(p.x) < 4.0 and edge < 150):
-				var h2 := terrain.height_at(p.x, p.y) if edge < WorldTerrain.HALF else 0.0
-				out.append([Vector3(p.x, h2 - 0.1, p.y), rng.randf() * TAU, rng.randf_range(1.0, 1.4), rng.randi() % WorldTrees.VARIANTS, false])
-			gx += step
-		gz += step
 	return out
 
 

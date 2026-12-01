@@ -231,7 +231,8 @@ func _scaffold(root: Node3D) -> void:
 	for i in bays:
 		var basis := Basis(Vector3(0, 0, 1), atan2(lift, bw))
 		b.box(o + Vector3(i * bw + bw * 0.5, lift * 1.5 + (i % 2) * lift * 2.0, depth), Vector3(sqrt(bw * bw + lift * lift), 0.05, 0.05), pipe, true, basis)
-	b.build(root, "Scaffold")
+	var sc := b.build(root, "Scaffold")
+	(sc.get_node("Mesh") as GeometryInstance3D).visibility_range_end = 140.0
 
 
 func _pipes(root: Node3D) -> void:

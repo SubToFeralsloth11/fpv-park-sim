@@ -385,7 +385,7 @@ func _grass_clump() -> ArrayMesh:
 
 
 func _build_grass(root: Node3D) -> void:
-	var grid := 26
+	var grid := 23
 	var chunk := 8.0
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -417,7 +417,7 @@ func _build_grass(root: Node3D) -> void:
 		while x < lim:
 			var c := Vector2(x + chunk * 0.5, z + chunk * 0.5)
 			var s := splat_at(c.x, c.y)
-			var skip := pond_d(c.x, c.y) < 0.75 or (s.g > 0.9 and splat_at(x, z).g > 0.9 and splat_at(x + chunk, z + chunk).g > 0.9)
+			var skip := pond_d(c.x, c.y) < 0.92 or (s.g > 0.9 and splat_at(x, z).g > 0.9 and splat_at(x + chunk, z + chunk).g > 0.9)
 			if not skip:
 				var lo := 1e9
 				var hi := -1e9
@@ -431,7 +431,7 @@ func _build_grass(root: Node3D) -> void:
 				mi.material_override = mat
 				mi.position = Vector3(x, 0, z)
 				mi.custom_aabb = AABB(Vector3(-0.5, lo - 0.2, -0.5), Vector3(chunk + 1, hi - lo + 0.8, chunk + 1))
-				mi.visibility_range_end = 31.0
+				mi.visibility_range_end = 29.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 				gnode.add_child(mi)

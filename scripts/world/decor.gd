@@ -28,7 +28,7 @@ func _pond_probe(root: Node3D) -> void:
 	p.origin_offset = Vector3(0, -1.5, 0)
 	p.box_projection = false
 	p.update_mode = ReflectionProbe.UPDATE_ONCE
-	p.max_distance = 140.0
+	p.max_distance = 70.0
 	p.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
 	root.add_child(p)
 
@@ -155,8 +155,8 @@ func _graffiti(root: Node3D) -> void:
 		d.lower_fade = 0.1
 		d.albedo_mix = 0.9
 		d.distance_fade_enabled = true
-		d.distance_fade_begin = 50.0
-		d.distance_fade_length = 15.0
+		d.distance_fade_begin = 28.0
+		d.distance_fade_length = 8.0
 		root.add_child(d)
 
 

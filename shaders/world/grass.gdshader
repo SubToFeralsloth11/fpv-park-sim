@@ -10,8 +10,8 @@ uniform vec2 map_origin = vec2(-160.0);
 uniform float map_size = 320.0;
 uniform float chunk_size = 8.0;
 uniform int grid = 28;
-uniform float fade_start = 19.0;
-uniform float fade_end = 29.0;
+uniform float fade_start = 17.0;
+uniform float fade_end = 27.0;
 uniform vec3 grass_tint : source_color = vec3(0.86, 0.92, 0.78);
 uniform vec3 mow_center = vec3(0.0, 0.0, 40.0);  // launch spot: mown short
 

@@ -99,7 +99,7 @@ static func _blob(inst: Node3D, meshes: Array, vis: float) -> void:
 	var q := MeshInstance3D.new()
 	q.mesh = _blob_mesh
 	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	q.visibility_range_end = minf(vis, 45.0)
+	q.visibility_range_end = minf(vis, 22.0)
 	var c := ab.get_center()
 	q.transform = Transform3D(Basis().scaled(Vector3(ab.size.x * 1.35 + 0.2, 1.0, ab.size.z * 1.35 + 0.2)), Vector3(c.x, ab.position.y + 0.015, c.z))
 	inst.add_child(q)
