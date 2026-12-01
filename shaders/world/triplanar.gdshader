@@ -13,6 +13,7 @@ uniform float metallic = 0.0;
 uniform float grime = 0.0;             // 0..1 dirt amount
 uniform float floor_height = 3.6;      // for dirt accumulation at the base of each storey
 uniform vec3 grime_color : source_color = vec3(0.16, 0.14, 0.11);
+uniform float puddles = 0.0;          // 0..1 wet patches on up-facing surfaces
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -61,6 +62,19 @@ void fragment() {
 		float d = clamp((streak * 0.8 + base_dirt * 0.7 + patches * 0.6) * grime, 0.0, 0.9);
 		col = mix(col, grime_color * (0.7 + macro * 0.6), d);
 		r = mix(r, 0.95, d * 0.5);
+		// Floors: dust, tyre/foot wear and dark stains.
+		float up = b.y * step(0.0, n.y);
+		float stain = smoothstep(0.4, 0.75, fbm(wpos.xz * 0.21 + 3.7)) * up;
+		float wear = smoothstep(0.3, 0.7, fbm(wpos.xz * 0.06 + 11.0));
+		col = mix(col, grime_color * mix(0.6, 1.1, wear), clamp(stain * grime, 0.0, 0.85));
+		col *= mix(1.0, mix(0.7, 1.0, wear), up * grime);
+	}
+	if (puddles > 0.0) {
+		float up = b.y * step(0.0, n.y);
+		float pz = smoothstep(0.74, 0.79, fbm(wpos.xz * 0.23 + 7.0)) * up * puddles;
+		col = mix(col, col * 0.45, pz);
+		r = mix(r, 0.18, pz);
+		wn = normalize(mix(wn, n, pz));
 	}
 	ALBEDO = col;
 	ROUGHNESS = clamp(r + rough_offset, 0.04, 1.0);

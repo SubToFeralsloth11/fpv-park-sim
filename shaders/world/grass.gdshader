@@ -13,6 +13,7 @@ uniform int grid = 28;
 uniform float fade_start = 19.0;
 uniform float fade_end = 29.0;
 uniform vec3 grass_tint : source_color = vec3(0.86, 0.92, 0.78);
+uniform vec3 mow_center = vec3(0.0, 0.0, 40.0);  // launch spot: mown short
 
 varying vec3 base_col;
 varying float hfac;
@@ -41,6 +42,7 @@ void vertex() {
 	float fade = 1.0 - smoothstep(fade_start, fade_end, dist);
 	float hscale = keep * fade * mix(0.55, 1.35, density) * mix(0.75, 1.2, hash(seed + 3.1));
 	if (hash(seed + 7.7) < 0.12 * (1.0 - density)) hscale *= 0.4;
+	hscale *= mix(0.3, 1.0, smoothstep(1.5, 3.5, length(world - mow_center.xz)));
 	hfac = UV.y;
 	vec3 v = VERTEX;
 	v.xz = rot(hash(seed + 5.0) * 6.283) * v.xz;
@@ -65,7 +67,8 @@ void vertex() {
 void fragment() {
 	float ao = mix(0.75, 1.0, hfac);
 	vec3 tip = base_col * vec3(1.15, 1.18, 0.9);
-	ALBEDO = mix(base_col * 0.9, tip, hfac) * ao;
+	float rib = 1.0 - abs(UV.x - 0.5) * 2.0;
+	ALBEDO = mix(base_col * 0.9, tip, hfac) * ao * mix(0.78, 1.06, rib);
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.3;
 	BACKLIGHT = vec3(0.25, 0.32, 0.12) * hfac;

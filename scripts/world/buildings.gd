@@ -21,8 +21,9 @@ func _bando(world: Node3D) -> void:
 	world.add_child(root)
 	var b := WorldGeo.Batch.new()
 	var wall := WorldGeo.tri("concrete_raw", 0.28, Color(0.95, 0.93, 0.9), 0.75)
-	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.62, 0.6, 0.57), 0.55)
-	var block := WorldGeo.tri("concrete_smooth", 0.4, Color(0.8, 0.78, 0.75), 0.6)
+	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.36, 0.35, 0.33), 0.85)
+	slabm.set_shader_parameter("puddles", 1.0)
+	var block := WorldGeo.tri("concrete_smooth", 0.4, Color(0.78, 0.76, 0.72), 0.35)
 	var x0 := -45.0
 	var x1 := -15.0
 	var z0 := -39.0
@@ -104,7 +105,7 @@ func _bando(world: Node3D) -> void:
 	b.box(Vector3(sx, 2.35, z1 - 0.38), Vector3(3.2, 1.6, 0.12), shutter, true)  # solid collider
 	b.box(Vector3(sx, 3.25, z1 - 0.45), Vector3(3.4, 0.35, 0.35), shutter)  # roll housing
 	# Pallets.
-	var wood := WorldGeo.flat(Color(0.45, 0.36, 0.25), 0.9)
+	var wood := WorldGeo.tri("woodfloor", 0.9, Color(0.72, 0.6, 0.45), 0.5, 0.15)
 	for p in [Vector3(-40, 0, -24.5), Vector3(-40.3, 0.15, -24.3), Vector3(-19, 0, -27), Vector3(-26, FH, -36), Vector3(-36, FH * 2, -28)]:
 		_pallet(b, p, rng.randf_range(-0.4, 0.4), wood)
 	b.build(root, "Shell")
@@ -210,12 +211,18 @@ func _rubble(b: WorldGeo.Batch, at: Vector3, radius: float, mat: Material) -> vo
 
 
 func _pallet(b: WorldGeo.Batch, p: Vector3, yaw: float, mat: Material) -> void:
+	# EUR pallet 1.2 x 0.8 x 0.144: bottom boards, 9 blocks, stringer boards, 5 top deck boards.
 	var basis := Basis(Vector3.UP, yaw)
+	for x in [-0.5, 0.0, 0.5]:
+		b.box(p + basis * Vector3(x, 0.011, 0), Vector3(0.1, 0.022, 1.2), mat, false, basis)
+		for z in [-0.53, 0.0, 0.53]:
+			b.box(p + basis * Vector3(x, 0.022 + 0.039, z), Vector3(0.1, 0.078, 0.14), mat, false, basis)
+	for z in [-0.53, 0.0, 0.53]:
+		b.box(p + basis * Vector3(0, 0.1 + 0.011, z), Vector3(0.8, 0.022, 0.14), mat, false, basis)
 	for k in 5:
-		b.box(p + basis * Vector3(-0.48 + k * 0.24, 0.135, 0), Vector3(0.12, 0.022, 1.2), mat, false, basis)
-	for k in 3:
-		b.box(p + basis * Vector3(0, 0.06, -0.55 + k * 0.55), Vector3(1.0, 0.1, 0.1), mat, false, basis)
-	b.shapes.append([Transform3D(basis, p + Vector3(0, 0.075, 0)), Vector3(1.0, 0.15, 1.2)])
+		var w := 0.145 if k % 2 == 0 else 0.1
+		b.box(p + basis * Vector3(-0.35 + k * 0.175, 0.122 + 0.011, 0), Vector3(w, 0.022, 1.2), mat, false, basis)
+	b.shapes.append([Transform3D(basis, p + Vector3(0, 0.072, 0)), Vector3(0.8, 0.144, 1.2)])
 
 
 func _chainlink(root: Node3D, a: Vector3, c: Vector3) -> void:
@@ -253,9 +260,9 @@ func _pavilion(world: Node3D) -> void:
 	var b := WorldGeo.Batch.new()
 	var glass_b := WorldGeo.Batch.new()
 	glass_b.cast_shadows = false
-	var plaster := WorldGeo.tri("plaster", 0.35, Color(0.93, 0.92, 0.89), 0.0)
+	var plaster := WorldGeo.tri("plaster", 0.35, Color(0.8, 0.78, 0.75), 0.0)
 	var conc := WorldGeo.tri("concrete_smooth", 0.25, Color(0.9, 0.89, 0.87), 0.12)
-	var tiles := WorldGeo.tri("tiles", 0.5, Color(0.95, 0.95, 0.95), 0.0, -0.1)
+	var tiles := WorldGeo.tri("tiles", 0.5, Color(0.52, 0.51, 0.5), 0.0, -0.1)
 	var woodf := WorldGeo.tri("woodfloor", 0.4, Color(1, 1, 1), 0.0, -0.05)
 	var alu := WorldGeo.flat(Color(0.12, 0.13, 0.14), 0.35, 0.8)
 	var steel := WorldGeo.flat(Color(0.8, 0.8, 0.8), 0.25, 0.9)
@@ -379,7 +386,7 @@ func _pavilion(world: Node3D) -> void:
 		probe.interior = true
 		probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 		probe.ambient_color = Color(0.75, 0.78, 0.82)
-		probe.ambient_color_energy = 0.7
+		probe.ambient_color_energy = 0.45
 		probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		root.add_child(probe)
 
