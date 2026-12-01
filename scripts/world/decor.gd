@@ -1,7 +1,7 @@
 class_name WorldDecor
 extends RefCounted
-## Cheap life and detail: pond reflection probe, shoreline reeds, graffiti decals on the bando,
-## dust motes in the bando, falling leaves, window sills and edge trims.
+## Cheap detail: pond reflection probe, shoreline reeds, graffiti decals on the bando,
+## window sills and parapet coping. (GPU particles caused late frames on this GPU: left out.)
 
 var terrain: WorldTerrain
 var rng := RandomNumberGenerator.new()
@@ -16,8 +16,6 @@ func build(world: Node3D, t: WorldTerrain, tree_spots: Array) -> void:
 	_pond_probe(root)
 	_reeds(root)
 	_graffiti(root)
-	_dust(root)
-	_leaves(root, tree_spots)
 	_bando_trims(root)
 
 
@@ -49,8 +47,8 @@ func _reeds(root: Node3D) -> void:
 		var lean := Vector3(r.randf_range(-0.2, 0.2), 0, r.randf_range(-0.2, 0.2))
 		var tip := base + Vector3(0, h, 0) + lean
 		var mid := base + Vector3(0, h * 0.55, 0) + lean * 0.3
-		var c0 := Color(0.25, 0.3, 0.12)
-		var c1 := Color(0.55, 0.52, 0.3)
+		var c0 := Color(0.16, 0.2, 0.08)
+		var c1 := Color(0.36, 0.36, 0.18)
 		for tri in [[base - side, base + side, mid + side * 0.7], [base - side, mid + side * 0.7, mid - side * 0.7], [mid - side * 0.7, mid + side * 0.7, tip]]:
 			for v in tri:
 				st.set_color(c0.lerp(c1, clampf(v.y / h, 0.0, 1.0)))
@@ -116,14 +114,11 @@ func _tag_texture(seed: int) -> ImageTexture:
 				var n := int(a.distance_to(b) / 2.0) + 1
 				for s in n:
 					var p := a.lerp(b, float(s) / n)
+					# Rounded nib from two overlapping rects (fill_rect is far cheaper than per-pixel).
 					var ri := int(rad)
-					for dy in range(-ri, ri + 1):
-						for dx in range(-ri, ri + 1):
-							if dx * dx + dy * dy <= rad * rad:
-								var px := int(p.x) + dx
-								var py := int(p.y) + dy
-								if px >= 0 and py >= 0 and px < w and py < h:
-									img.set_pixel(px, py, Color(col.r, col.g, col.b, 0.92))
+					var c := Color(col.r, col.g, col.b, 0.92)
+					img.fill_rect(Rect2i(int(p.x) - ri, int(p.y) - ri / 2, ri * 2, ri), c)
+					img.fill_rect(Rect2i(int(p.x) - ri / 2, int(p.y) - ri, ri, ri * 2), c)
 	# Drips.
 	for k in 6:
 		var px := r.randi_range(30, w - 30)
@@ -163,90 +158,6 @@ func _graffiti(root: Node3D) -> void:
 		d.distance_fade_begin = 50.0
 		d.distance_fade_length = 15.0
 		root.add_child(d)
-
-
-func _particle_mesh(size: float, mat: Material) -> QuadMesh:
-	var q := QuadMesh.new()
-	q.size = Vector2(size, size)
-	q.material = mat
-	return q
-
-
-func _dust(root: Node3D) -> void:
-	# Slow drifting dust motes on each bando floor; they catch the sun in the window shafts.
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.albedo_color = Color(1.0, 0.95, 0.85, 0.35)
-	mat.vertex_color_use_as_albedo = true
-	for f in 3:
-		var p := GPUParticles3D.new()
-		p.amount = 60
-		p.lifetime = 12.0
-		p.preprocess = 12.0
-		p.position = Vector3(-30, f * 3.6 + 1.6, -30)
-		p.visibility_aabb = AABB(Vector3(-15, -2, -9), Vector3(30, 4, 18))
-		p.visibility_range_end = 30.0
-		var pm := ParticleProcessMaterial.new()
-		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-		pm.emission_box_extents = Vector3(14, 1.6, 8.5)
-		pm.gravity = Vector3(0, -0.01, 0)
-		pm.initial_velocity_min = 0.02
-		pm.initial_velocity_max = 0.08
-		pm.direction = Vector3(1, 0.2, 0.3)
-		pm.spread = 180.0
-		pm.turbulence_enabled = true
-		pm.turbulence_noise_strength = 0.4
-		pm.turbulence_noise_speed_random = 0.2
-		pm.scale_min = 0.6
-		pm.scale_max = 1.4
-		p.process_material = pm
-		p.draw_pass_1 = _particle_mesh(0.012, mat)
-		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(p)
-
-
-func _leaves(root: Node3D, tree_spots: Array) -> void:
-	# A few leaves drifting down under some park trees.
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = load("res://assets/textures/leaf/leaf_cluster.png")
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat.alpha_scissor_threshold = 0.4
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(0.8, 0.75, 0.45)
-	mat.uv1_scale = Vector3(0.12, 0.12, 1)
-	mat.uv1_offset = Vector3(0.18, 0.4, 0)
-	var count := 0
-	for t in tree_spots:
-		var tp: Vector3 = t[0]
-		if maxf(absf(tp.x), absf(tp.z)) > 120.0 or rng.randf() > 0.12:
-			continue
-		var p := GPUParticles3D.new()
-		p.amount = 6
-		p.lifetime = 9.0
-		p.preprocess = 9.0
-		p.position = tp + Vector3(0, 7.0, 0)
-		p.visibility_aabb = AABB(Vector3(-6, -8, -6), Vector3(12, 10, 12))
-		p.visibility_range_end = 45.0
-		var pm := ParticleProcessMaterial.new()
-		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		pm.emission_sphere_radius = 3.5
-		pm.gravity = Vector3(0.15, -0.6, 0.05)
-		pm.initial_velocity_min = 0.0
-		pm.initial_velocity_max = 0.2
-		pm.angular_velocity_min = -120.0
-		pm.angular_velocity_max = 120.0
-		pm.turbulence_enabled = true
-		pm.turbulence_noise_strength = 1.2
-		pm.particle_flag_rotate_y = true
-		p.process_material = pm
-		p.draw_pass_1 = _particle_mesh(0.07, mat)
-		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(p)
-		count += 1
-		if count >= 10:
-			break
 
 
 func _bando_trims(root: Node3D) -> void:

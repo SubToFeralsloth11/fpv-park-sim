@@ -19,6 +19,7 @@ global uniform vec4 drone_wash;  // xyz = quad position, w = prop-wash strength 
 
 varying vec3 base_col;
 varying float hfac;
+varying float far_fade;
 
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -46,6 +47,7 @@ void vertex() {
 	if (hash(seed + 7.7) < 0.12 * (1.0 - density)) hscale *= 0.4;
 	hscale *= mix(0.3, 1.0, smoothstep(1.5, 3.5, length(world - mow_center.xz)));
 	hfac = UV.y;
+	far_fade = smoothstep(fade_start - 6.0, fade_end, dist);
 	vec3 v = VERTEX;
 	v.xz = rot(hash(seed + 5.0) * 6.283) * v.xz;
 	v.y *= hscale;
@@ -81,7 +83,7 @@ void fragment() {
 	float ao = mix(0.75, 1.0, hfac);
 	vec3 tip = base_col * vec3(1.15, 1.18, 0.9);
 	float rib = 1.0 - abs(UV.x - 0.5) * 2.0;
-	ALBEDO = mix(base_col * 0.9, tip, hfac) * ao * mix(0.78, 1.06, rib);
+	ALBEDO = mix(mix(base_col * 0.9, tip, hfac) * ao * mix(0.78, 1.06, rib), base_col * 0.95, far_fade);
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.3;
 	BACKLIGHT = vec3(0.25, 0.32, 0.12) * hfac;

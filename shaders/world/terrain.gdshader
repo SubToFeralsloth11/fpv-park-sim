@@ -63,7 +63,7 @@ void fragment() {
 	}
 	if (grav > 0.001) {
 		vec2 r1 = p * 0.4;
-		col = mix(col, texture(gravel_col, r1).rgb * vec3(0.42, 0.4, 0.36), grav);
+		col = mix(col, texture(gravel_col, r1).rgb * vec3(0.34, 0.32, 0.29), grav);
 		nrm = mix(nrm, texture(gravel_nrm, r1).rgb, grav);
 		rough = mix(rough, 0.92, grav);
 	}

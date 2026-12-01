@@ -25,6 +25,7 @@ func _ready() -> void:
 			props.keepout.append(Vector3(tp.x, tp.z, 2.0))
 	props.build(self, terrain)
 	course.build(self)
+	WorldDecor.new().build(self, terrain, tree_spots)
 	print("World built in %d ms" % (Time.get_ticks_msec() - t0))
 
 
