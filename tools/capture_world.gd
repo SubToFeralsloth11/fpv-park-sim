@@ -17,6 +17,9 @@ const VIEWS := [
 	["pav_upper", Vector3(20, 6.1, -33.8), Vector3(36, 5.5, -22.5)],
 	["pav_window", Vector3(9, 2.2, -26), Vector3(30, 1.8, -29)],
 	["treeline", Vector3(95, 3.5, 20), Vector3(140, 6, -5)],
+	["tower", Vector3(16, 18, -38), Vector3(0, 14, -55)],
+	["scaffold", Vector3(7, 3, -19), Vector3(-1, 3, -27)],
+	["culvert", Vector3(-2, 1.3, 50), Vector3(-9, 1.0, 47)],
 ]
 const SETTLE := 45
 

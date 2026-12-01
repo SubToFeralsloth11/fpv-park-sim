@@ -20,7 +20,7 @@ func _bando(world: Node3D) -> void:
 	root.name = "Bando"
 	world.add_child(root)
 	var b := WorldGeo.Batch.new()
-	var wall := WorldGeo.tri("concrete_raw", 0.28, Color(0.95, 0.93, 0.9), 0.75)
+	var wall := WorldGeo.tri("concrete_raw", 0.28, Color(0.82, 0.8, 0.77), 0.45)
 	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.3, 0.29, 0.27), 0.85)
 	slabm.set_shader_parameter("puddles", 1.0)
 	slabm.set_shader_parameter("specular", 0.12)

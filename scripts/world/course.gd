@@ -214,7 +214,7 @@ func _scaffold(root: Node3D) -> void:
 	var lifts := 4
 	for i in bays + 1:
 		for z in [0.0, depth]:
-			b.box(o + Vector3(i * bw, lift * lifts * 0.5, z), Vector3(0.05, lift * lifts + 0.4, 0.05), pipe)
+			b.box(o + Vector3(i * bw, (lift * lifts + 1.1) * 0.5, z), Vector3(0.05, lift * lifts + 1.1, 0.05), pipe)
 	for l in range(1, lifts + 1):
 		var y := l * lift
 		for z in [0.0, depth]:
