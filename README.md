@@ -16,6 +16,7 @@ Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 | Q (hold) | Chop throttle to zero (for flips and dives) |
 | E | Arm / disarm. Throttle must be low to arm |
 | R | Reset to the launch pad with a fresh battery |
+| E (upside down) | Turtle mode: props spin backwards, push a stick to flip the quad back over |
 | F | Flight mode: ACRO (rate mode, no self-levelling) / ANGLE (self-levelling) |
 | G | Rate preset: smooth / freestyle / snappy |
 | [ / ] | Stick speed: how fast a held key travels to full stick |

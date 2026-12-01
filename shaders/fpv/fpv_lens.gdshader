@@ -1,9 +1,9 @@
 shader_type canvas_item;
-// FPV camera lens: the 3D view is rendered rectilinear with a wide FOV, then
+// FPV camera lens, applied to the TextureRect showing the 3D view (TEXTURE).
+// The 3D view is rendered rectilinear with a wide FOV, then
 // remapped toward an equidistant fisheye (corners stay corners), with lateral
 // chromatic aberration, vignette and a little sensor noise, like an HD FPV feed.
 
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 uniform float strength : hint_range(0.0, 1.0) = 0.5;
 uniform float src_vfov_deg = 100.0;
 uniform float aberration = 0.004;
@@ -34,13 +34,13 @@ float hash(vec2 p) {
 }
 
 void fragment() {
-	vec2 size = 1.0 / SCREEN_PIXEL_SIZE;
+	vec2 size = 1.0 / TEXTURE_PIXEL_SIZE;
 	float aspect = size.x / size.y;
-	vec2 uv = SCREEN_UV;
+	vec2 uv = UV;
 	vec3 col;
-	col.r = texture(screen_tex, clamp(lens_uv(uv, aspect, 1.0), 0.0, 1.0)).r;
-	col.g = texture(screen_tex, clamp(lens_uv(uv, aspect, 1.0 - aberration * 0.5), 0.0, 1.0)).g;
-	col.b = texture(screen_tex, clamp(lens_uv(uv, aspect, 1.0 - aberration), 0.0, 1.0)).b;
+	col.r = texture(TEXTURE, clamp(lens_uv(uv, aspect, 1.0), 0.0, 1.0)).r;
+	col.g = texture(TEXTURE, clamp(lens_uv(uv, aspect, 1.0 - aberration * 0.5), 0.0, 1.0)).g;
+	col.b = texture(TEXTURE, clamp(lens_uv(uv, aspect, 1.0 - aberration), 0.0, 1.0)).b;
 
 	vec2 c = (uv - 0.5) * vec2(aspect, 1.0);
 	float r2 = dot(c, c) / (aspect * aspect * 0.25 + 0.25);

@@ -13,6 +13,7 @@ const HELP := """[b]FPV PARK SIM - KEYBOARD CONTROLS[/b]
 
 SPACE  hold: punch to full throttle      Q  hold: chop throttle to zero
 E  arm / disarm (throttle must be low)   R  reset to pad, fresh battery
+   (upside down after a crash? E arms TURTLE mode: push a stick to flip over)
 F  flight mode: ACRO (real FPV) / ANGLE (self-level)
 G  rates: smooth / freestyle / snappy    [ ]  stick speed slower / faster
 C  camera: FPV / chase / line of sight   T  FPV camera uptilt
@@ -119,7 +120,8 @@ func _process(delta: float) -> void:
 	_blink = fmod(_blink + delta, 1.0)
 	var m := drone.model
 	var cell := m.voltage / m.cells
-	_labels.mode.text = ("ACRO" if m.mode == FlightModel.Mode.ACRO else "ANGLE") + "  " + camera_mode_name
+	var mode_name := "TURTLE" if m.turtle and drone.armed else ("ACRO" if m.mode == FlightModel.Mode.ACRO else "ANGLE")
+	_labels.mode.text = mode_name + "  " + camera_mode_name
 	_labels.rates.text = "RATES %s  STICK %.2fs  TILT %d°" % [m.rate_preset_name(), drone.sticks.ramp_time, int(drone.uptilt_deg())]
 	_labels.battery.text = "%.1fV  %.2fV/c" % [m.voltage, cell]
 	_labels.battery.label_settings.font_color = Color(1, 0.3, 0.25) if cell < 3.5 and _blink < 0.5 else Color(1, 1, 1, 0.95)

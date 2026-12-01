@@ -23,7 +23,12 @@ var world: Node3D
 var drone: Drone
 var chase_camera: Camera3D
 var los_camera: Camera3D
-var lens: ColorRect
+## All 3D is drawn once, into `view`, by `view_camera`, which copies the active
+## camera each frame; `lens` shows it through the FPV lens shader. Reading the
+## screen texture instead would copy the frame and halve the frame rate.
+var view: SubViewport
+var view_camera: Camera3D
+var lens: TextureRect
 var osd: OSD
 var camera_mode := 0
 var pilot_position := Vector3(0, 1.7, 4)
@@ -72,10 +77,37 @@ func _ready() -> void:
 	add_child(los_camera)
 	los_camera.global_position = pilot_position
 
+	var root := get_viewport()
+	view = SubViewport.new()
+	view.size = Vector2i(root.get_visible_rect().size)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.msaa_3d = root.msaa_3d
+	view.screen_space_aa = root.screen_space_aa
+	view.use_taa = root.use_taa
+	view.use_debanding = root.use_debanding
+	view.use_occlusion_culling = root.use_occlusion_culling
+	view.mesh_lod_threshold = root.mesh_lod_threshold
+	view.scaling_3d_mode = root.scaling_3d_mode
+	view.scaling_3d_scale = root.scaling_3d_scale
+	view.fsr_sharpness = root.fsr_sharpness
+	view.anisotropic_filtering_level = root.anisotropic_filtering_level
+	view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
+	view.audio_listener_enable_3d = true
+	add_child(view)
+	view_camera = Camera3D.new()
+	view_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	view.add_child(view_camera)
+	view_camera.current = true
+	root.disable_3d = true
+	root.size_changed.connect(func() -> void: view.size = Vector2i(root.get_visible_rect().size))
+
 	var lens_layer := CanvasLayer.new()
 	lens_layer.layer = 0
 	add_child(lens_layer)
-	lens = ColorRect.new()
+	lens = TextureRect.new()
+	lens.texture = view.get_texture()
+	lens.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	lens.stretch_mode = TextureRect.STRETCH_SCALE
 	lens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	lens.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
@@ -187,15 +219,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _set_camera(mode: int) -> void:
 	camera_mode = mode
-	match CAMERA_NAMES[mode]:
-		"FPV":
-			drone.fpv_camera.make_current()
-		"CHASE":
-			chase_camera.make_current()
-			_place_chase_camera(1.0)
-		"LOS":
-			los_camera.make_current()
-	lens.visible = mode == 0
+	if CAMERA_NAMES[mode] == "CHASE":
+		_place_chase_camera(1.0)
+	# Only the onboard camera has the fisheye lens look.
+	var fpv := mode == 0
+	var mat := lens.material as ShaderMaterial
+	mat.set_shader_parameter("strength", 0.5 if fpv else 0.0)
+	mat.set_shader_parameter("aberration", 0.004 if fpv else 0.0)
+	mat.set_shader_parameter("vignette", 0.45 if fpv else 0.15)
+	mat.set_shader_parameter("grain", 0.018 if fpv else 0.0)
 	osd.camera_mode_name = CAMERA_NAMES[mode]
 
 
@@ -210,9 +242,15 @@ func _process(delta: float) -> void:
 				los_camera.look_at(t.origin, Vector3.UP)
 			var want := clampf(rad_to_deg(2.0 * atan(4.0 / maxf(dist, 0.1))), 8.0, 70.0)
 			los_camera.fov = lerpf(los_camera.fov, want, 1.0 - exp(-delta * 2.0))
+	var src: Camera3D = [drone.fpv_camera, chase_camera, los_camera][camera_mode]
+	view_camera.global_transform = src.get_global_transform_interpolated()
+	view_camera.fov = src.fov
+	view_camera.near = src.near
+	view_camera.far = src.far
+	view_camera.cull_mask = src.cull_mask
 	# Onboard you hear the quad full blast; from the ground it fades with distance.
-	var listener := drone.fpv_camera.global_position if camera_mode == 0 else get_viewport().get_camera_3d().global_position
-	drone.audio.distance_gain = clampf(3.0 / maxf(listener.distance_to(t.origin), 3.0), 0.05, 1.0) if camera_mode != 0 else 0.8
+	var dist_to_quad := view_camera.global_position.distance_to(t.origin)
+	drone.audio.distance_gain = 0.8 if camera_mode == 0 else clampf(3.0 / maxf(dist_to_quad, 3.0), 0.05, 1.0)
 
 
 func _place_chase_camera(weight: float) -> void:

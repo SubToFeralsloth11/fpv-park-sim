@@ -283,6 +283,25 @@ func _test_physics_integration() -> void:
 	check(drone.global_position.distance_to(Vector3(0, Drone.SPAWN_LIFT, 0)) < 0.2 and not drone.is_crashed,
 		"reset puts the quad back on the pad")
 	check(drone.model.mah_used < 1.0, "reset gives a fresh battery")
+
+	# Upside down on the ground: arming enters turtle mode, a stick flips it back.
+	drone.set_spawn(Transform3D(Basis(Vector3.BACK, PI), Vector3(0, 0.2, 0)))
+	drone.reset_to_spawn()
+	drone.stick_override = {"throttle": 0.0}
+	await _physics(240)
+	check(drone.global_basis.y.y < -0.9, "quad lies on its back")
+	drone.toggle_arm()
+	check(drone.armed and drone.model.turtle, "arming upside down enters turtle mode")
+	drone.stick_override = {"throttle": 0.0, "roll": 1.0}
+	for _i in 240 * 3:
+		await physics_frame
+		if not drone.armed:
+			break
+	drone.stick_override = {"throttle": 0.0}
+	await _physics(240)
+	print("    after turtle: up.y=%.2f armed=%s turtle=%s" % [drone.global_basis.y.y, drone.armed, drone.model.turtle])
+	check(drone.global_basis.y.y > 0.9 and not drone.armed and not drone.model.turtle,
+		"turtle flips it upright and disarms")
 	root.queue_free()
 
 

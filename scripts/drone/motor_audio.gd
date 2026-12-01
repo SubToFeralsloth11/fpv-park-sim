@@ -80,6 +80,7 @@ func _process(_delta: float) -> void:
 		s += (absf(_whine_phase * 2.0 - 1.0) * 2.0 - 1.0) * whine_gain
 		_noise += (_rng.randf() * 2.0 - 1.0 - _noise) * 0.25
 		s += _noise * noise_gain
+		s = s * 0.9 / (1.0 + absf(s) * 0.5)  # soft clip: four motors at full chat can sum past 1
 		buf[f] = Vector2(s, s)
 	_phase[0] = p0
 	_phase[1] = p1

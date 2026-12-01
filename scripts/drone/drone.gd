@@ -110,6 +110,7 @@ func reset_to_spawn() -> void:
 func toggle_arm() -> void:
 	if armed:
 		armed = false
+		model.turtle = false
 		return
 	if is_crashed:
 		_block("CRASHED - PRESS R")
@@ -119,6 +120,8 @@ func toggle_arm() -> void:
 		_block("BATTERY LOW")
 	else:
 		armed = true
+		# Lying on its back: arm into turtle mode to flip it over with the sticks.
+		model.turtle = global_basis.y.y < -0.3 and linear_velocity.length() < 1.0
 		model.reset_controller()
 
 
@@ -166,6 +169,11 @@ func _physics_process(delta: float) -> void:
 		_roll = sticks.roll
 	if armed:
 		flight_time += delta
+		if model.turtle and global_basis.y.y > 0.0:
+			# Past vertical: gravity finishes the flip, the props stop.
+			armed = false
+			model.turtle = false
+			model.motor_speed.fill(0.0)
 	arm_block_timer = maxf(0.0, arm_block_timer - delta)
 	top_speed = maxf(top_speed, linear_velocity.length())
 	_update_wind(delta)

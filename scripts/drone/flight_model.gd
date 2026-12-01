@@ -72,6 +72,9 @@ var torque := Vector3.ZERO  # world space
 var rate_setpoint := Vector3.ZERO  # body rad/s
 var prop_wash := 0.0  # 0..1, how hard the quad is descending through its own wash
 var wind := Vector3.ZERO  # world air velocity (m/s), set by the owner each tick
+## Betaflight "flip over after crash": props spin backwards, only the motors that
+## lever the quad toward the stick direction run, the controller is bypassed.
+var turtle := false
 
 var _iterm := Vector3.ZERO
 var _prev_rate := Vector3.ZERO
@@ -102,6 +105,7 @@ func rate_preset_name() -> String:
 
 ## Fresh battery, motors stopped, controller reset.
 func reset() -> void:
+	turtle = false
 	mah_used = 0.0
 	current = 0.0
 	voltage = cells * CELL_FULL
@@ -142,7 +146,19 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 	var vf := voltage / (cells * CELL_FULL)
 
 	var targets := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
-	if armed:
+	if armed and turtle:
+		reset_controller()
+		# Reverse thrust of motor i (pushing along body -Y) twists the body about
+		# (p.y, 0, -p.x); run the motors whose twist matches the stick.
+		var want := Vector3(-pitch, 0.0, -roll)
+		var amount := minf(want.length(), 1.0)
+		if amount > 0.05:
+			want = want.normalized()
+			for i in 4:
+				var p := MOTOR_POS[i]
+				var lever := Vector3(p.y, 0.0, -p.x).normalized().dot(want)
+				targets[i] = clampf(lever, 0.0, 1.0) * amount
+	elif armed:
 		rate_setpoint = _setpoint(basis, yaw, pitch, roll)
 		var u := _pid(dt, w, vf)
 		var cmd := motor_idle + (1.0 - motor_idle) * clampf(throttle, 0.0, 1.0)
@@ -167,13 +183,15 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 		var pitch_speed := prop_pitch_speed * maxf(s * vf, 0.05)
 		var inflow := clampf(1.0 - v.y / pitch_speed, 0.0, 1.25)
 		var t := motor_thrust_max * vf * vf * s * s * inflow
+		if turtle:
+			t *= -0.35  # props are far less efficient spinning backwards
 		motor_thrust[i] = t
 		total_thrust += t
 		var p := MOTOR_POS[i] * arm
 		tau_body += Vector3(-p.y * t, MOTOR_YAW[i] * yaw_torque_coeff * t, p.x * t)
 
 	# Prop wash: shaking when sinking through your own disturbed air.
-	var hover_ratio := total_thrust / (mass * 9.8)
+	var hover_ratio := absf(total_thrust) / (mass * 9.8)
 	prop_wash = clampf((-v.y - 1.5) / 6.0, 0.0, 1.0) * clampf(hover_ratio, 0.0, 2.5) / 2.5
 	var target_noise := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 	_wash_noise = _wash_noise.lerp(target_noise, 1.0 - exp(-dt / 0.012))
