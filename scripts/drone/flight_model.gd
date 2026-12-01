@@ -11,6 +11,7 @@ extends RefCounted
 enum Mode { ACRO, ANGLE }
 
 const AIR_DENSITY := 1.225
+const GROUND_EFFECT_RADIUS := 0.15  # m, effective radius of the 4-rotor group
 const CELL_FULL := 4.2
 ## Motor layout: front-right, rear-right, rear-left, front-left (x = right, y = back).
 const MOTOR_POS: Array[Vector2] = [Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)]
@@ -75,6 +76,20 @@ var wind := Vector3.ZERO  # world air velocity (m/s), set by the owner each tick
 ## Betaflight "flip over after crash": props spin backwards, only the motors that
 ## lever the quad toward the stick direction run, the controller is bypassed.
 var turtle := false
+## Betaflight airmode: keep full attitude authority at zero throttle by raising
+## the collective. Off = motors clip at idle and the quad goes limp on a chop.
+var airmode := true
+## Height of the frame above whatever is below it (m), set by the owner.
+var ground_distance := INF
+## Per-motor prop condition 1 = new, 0 = shredded. Chipped props lose thrust and
+## shake the frame; a new pack (reset) means fresh props too.
+var prop_health := Vector4.ONE
+## 0..1 frame vibration (props, damage, wash) for camera shake and the OSD.
+var vibration := 0.0
+## RC smoothing (s): Betaflight filters the radio's stick steps before the rate
+## controller so feed-forward doesn't kick on every input change.
+var rc_smoothing := 0.018
+var _rc := Vector4.ZERO  # smoothed throttle, yaw, pitch, roll
 
 var _iterm := Vector3.ZERO
 var _prev_rate := Vector3.ZERO
@@ -84,6 +99,7 @@ var _ff_filtered := Vector3.ZERO
 var _wash_noise := Vector3.ZERO
 var _wash_thrust := 0.0
 var _rng := RandomNumberGenerator.new()
+var _vib_noise := Vector3.ZERO
 
 
 func _init() -> void:
@@ -106,6 +122,8 @@ func rate_preset_name() -> String:
 ## Fresh battery, motors stopped, controller reset.
 func reset() -> void:
 	turtle = false
+	prop_health = Vector4.ONE
+	_rc = Vector4.ZERO
 	mah_used = 0.0
 	current = 0.0
 	voltage = cells * CELL_FULL
@@ -140,6 +158,11 @@ func actual_rate(stick: float, axis: int) -> float:
 ## +pitch = stick forward (nose down), +roll = right, +yaw = right.
 func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 		throttle: float, yaw: float, pitch: float, roll: float, armed: bool) -> void:
+	_rc = _rc.lerp(Vector4(throttle, yaw, pitch, roll), 1.0 - exp(-dt / rc_smoothing))
+	throttle = _rc.x
+	yaw = _rc.y
+	pitch = _rc.z
+	roll = _rc.w
 	var inv := basis.transposed()
 	var w := inv * angular_velocity
 	var v := inv * (velocity - wind)
@@ -179,11 +202,17 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 	# nose-down) eats thrust, descending into the wash adds a little but turbulently.
 	var tau_body := Vector3.ZERO
 	total_thrust = 0.0
+	# Ground effect: the cushion of air under the props near a surface
+	# (Cheeseman-Bennett with the rotor group's effective radius).
+	var ground_gain := 1.0
+	if ground_distance < 1.0 and basis.y.y > 0.5:
+		var r := GROUND_EFFECT_RADIUS / (4.0 * maxf(ground_distance, GROUND_EFFECT_RADIUS * 0.5))
+		ground_gain = minf(1.0 / (1.0 - r * r), 1.25)
 	for i in 4:
 		var s := motor_speed[i]
 		var pitch_speed := prop_pitch_speed * maxf(s * vf, 0.05)
 		var inflow := clampf(1.0 - v.y / pitch_speed, 0.0, 1.25)
-		var t := motor_thrust_max * vf * vf * s * s * inflow
+		var t := motor_thrust_max * vf * vf * s * s * inflow * ground_gain * (0.55 + 0.45 * prop_health[i])
 		if turtle:
 			t *= -0.35  # props are far less efficient spinning backwards
 		motor_thrust[i] = t
@@ -195,9 +224,15 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 	var hover_ratio := absf(total_thrust) / (mass * 9.8)
 	prop_wash = clampf((-v.y - 1.5) / 6.0, 0.0, 1.0) * clampf(hover_ratio, 0.0, 2.5) / 2.5
 	var target_noise := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
-	_wash_noise = _wash_noise.lerp(target_noise, 1.0 - exp(-dt / 0.012))
+	_wash_noise = _wash_noise.lerp(target_noise, 1.0 - exp(-dt / 0.02))
 	_wash_thrust = lerpf(_wash_thrust, _rng.randf_range(-1, 1), 1.0 - exp(-dt / 0.02))
-	tau_body += _wash_noise * Vector3(0.06, 0.02, 0.06) * prop_wash
+	tau_body += _wash_noise * Vector3(0.045, 0.015, 0.045) * prop_wash
+	# A chipped prop is out of balance: it shakes the frame at rpm.
+	var worst_prop := minf(minf(prop_health.x, prop_health.y), minf(prop_health.z, prop_health.w))
+	var mean_speed := (motor_speed[0] + motor_speed[1] + motor_speed[2] + motor_speed[3]) * 0.25
+	_vib_noise = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
+	tau_body += _vib_noise * 0.04 * (1.0 - worst_prop) * mean_speed
+	vibration = clampf(mean_speed * 0.25 + (1.0 - worst_prop) * mean_speed * 2.0 + prop_wash * 0.6, 0.0, 1.0)
 	var thrust := total_thrust * (1.0 + 0.12 * prop_wash * _wash_thrust)
 
 	# Aerodynamic drag on the airframe plus rotor H-force in the propeller plane.
@@ -268,11 +303,17 @@ func _mix(collective: float, u: Vector3) -> Vector4:
 	var span := _span(out)
 	if span > avail:
 		out = rp + yw * clampf((avail - span_rp) / (span - span_rp), 0.0, 1.0)
+	if not airmode:
+		# Without airmode the corrections can't exceed what the throttle gives
+		# them: chop the throttle and the quad goes limp.
+		var reach := maxf(maxf(absf(out.x), absf(out.y)), maxf(absf(out.z), absf(out.w)))
+		if reach > collective:
+			out *= collective / reach
 	out += Vector4.ONE * collective
 	var lo := minf(minf(out.x, out.y), minf(out.z, out.w))
 	var hi := maxf(maxf(out.x, out.y), maxf(out.z, out.w))
 	var shift := 0.0
-	if lo < idle_f:
+	if lo < idle_f and airmode:
 		shift = idle_f - lo
 	elif hi > 1.0:
 		shift = 1.0 - hi

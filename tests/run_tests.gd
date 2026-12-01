@@ -30,6 +30,11 @@ func _run() -> void:
 	_test_top_speed()
 	_test_battery_sag()
 	_test_keyboard_sticks()
+	_test_ground_effect()
+	_test_prop_damage_model()
+	_test_airmode_off()
+	_test_tricks()
+	_test_settings_roundtrip()
 	await _test_physics_integration()
 	await _test_fly_into_buildings()
 	print("\n%d checks, %d failed" % [checks, failures])
@@ -302,9 +307,35 @@ func _test_physics_integration() -> void:
 			break
 	drone.stick_override = {"throttle": 0.0}
 	await _physics(240)
-	print("    after turtle: up.y=%.2f armed=%s turtle=%s" % [drone.global_basis.y.y, drone.armed, drone.model.turtle])
+	print("    after turtle: up.y=%.2f armed=%s turtle=%s props=%.2f impact=%.1f" % [drone.global_basis.y.y, drone.armed, drone.model.turtle, drone.worst_prop(), drone.last_impact])
 	check(drone.global_basis.y.y > 0.9 and not drone.armed and not drone.model.turtle,
 		"turtle flips it upright and disarms")
+
+	# A moderate knock chips a prop instead of ending the flight.
+	drone.set_spawn(Transform3D(Basis.IDENTITY, Vector3(0, 2.0, -43.2)))
+	drone.reset_to_spawn()
+	drone.model.mode = FlightModel.Mode.ANGLE
+	drone.stick_override = {"throttle": 0.0}
+	await _physics(3)
+	drone.toggle_arm()
+	drone.stick_override = {"throttle": 0.31}
+	await _physics(20)
+	drone.linear_velocity = Vector3(0, 0, -7.0)
+	await _physics(90)
+	print("    after a 7 m/s knock: worst prop %.2f, crashed=%s" % [drone.worst_prop(), drone.is_crashed])
+	check(not drone.is_crashed and drone.worst_prop() < 0.95, "a 7 m/s wall knock chips a prop without a crash")
+	drone.reset_to_spawn()
+	await _physics(5)
+	check(is_equal_approx(drone.worst_prop(), 1.0), "reset fits fresh props")
+
+	# B puts a tumbled quad back upright where it is.
+	drone.set_spawn(Transform3D(Basis(Vector3.BACK, PI), Vector3(5, 0.2, 0)))
+	drone.reset_to_spawn()
+	await _physics(120)
+	drone.recover_here()
+	await _physics(60)
+	check(drone.global_basis.y.y > 0.95 and drone.global_position.distance_to(Vector3(5, 0, 0)) < 1.0,
+		"recover puts the quad upright in place")
 	root.queue_free()
 
 
@@ -351,3 +382,92 @@ func _test_fly_into_buildings() -> void:
 		print("    %s: travelled %.1f m, y=%.1f, crashed=%s" % [r[0], travelled, drone.global_position.y, drone.is_crashed])
 		check(not drone.is_crashed and travelled > r[3], "flies in through the " + r[0])
 	world.queue_free()
+
+
+func _test_ground_effect() -> void:
+	print("ground effect")
+	var far := FlightModel.new()
+	var near := FlightModel.new()
+	near.ground_distance = 0.12
+	var b := Body.new()
+	for _i in 120:
+		far.step(DT, b.basis, Vector3.ZERO, Vector3.ZERO, 0.3, 0, 0, 0, true)
+		near.step(DT, b.basis, Vector3.ZERO, Vector3.ZERO, 0.3, 0, 0, 0, true)
+	var gain := near.total_thrust / far.total_thrust
+	print("    thrust at 12 cm vs free air: x%.3f" % gain)
+	check(gain > 1.03 and gain < 1.3, "props push harder close to the ground")
+
+
+func _test_prop_damage_model() -> void:
+	print("prop damage")
+	var good := FlightModel.new()
+	var bad := FlightModel.new()
+	bad.prop_health = Vector4(0.3, 1, 1, 1)
+	var b := Body.new()
+	for _i in 120:
+		good.step(DT, b.basis, Vector3.ZERO, Vector3.ZERO, 0.4, 0, 0, 0, true)
+		bad.step(DT, b.basis, Vector3.ZERO, Vector3.ZERO, 0.4, 0, 0, 0, true)
+	check(bad.motor_thrust[0] < good.motor_thrust[1] * 0.85, "a chipped prop makes less thrust")
+	check(bad.vibration > good.vibration + 0.2, "a chipped prop shakes the frame")
+
+
+func _test_airmode_off() -> void:
+	print("airmode off")
+	var m := FlightModel.new()
+	m.airmode = false
+	var b := Body.new()
+	for _i in 72:
+		sim(m, b, 0.0, 0, 1.0, 0)
+	var rate := rad_to_deg(-body_rate(b).x)
+	print("    pitch rate at zero throttle without airmode: %.0f deg/s" % rate)
+	check(rate < m.max_rate.x * 0.5, "without airmode a chopped quad has little authority")
+
+
+func _test_tricks() -> void:
+	print("trick detection")
+	var calls: Array[String] = []
+	var t := TrickDetector.new()
+	t.trick.connect(func(n: String) -> void: calls.append(n))
+	var basis := Basis.IDENTITY
+	var pos := Vector3(0, 10, 0)
+	# One full roll at 600 deg/s, then level off.
+	for _i in int(0.62 / DT):
+		t.update(DT, Vector3(0, 0, -deg_to_rad(600)), basis, pos, Vector3(0, 0, -10), INF)
+	for _i in 120:
+		t.update(DT, Vector3.ZERO, basis, pos, Vector3(0, 0, -10), INF)
+	check(calls.has("ROLL"), "a 360 roll is called a ROLL (%s)" % [calls])
+	calls.clear()
+	# Two back flips in one go.
+	for _i in int(1.22 / DT):
+		t.update(DT, Vector3(deg_to_rad(600), 0, 0), basis, pos, Vector3.ZERO, INF)
+	for _i in 120:
+		t.update(DT, Vector3.ZERO, basis, pos, Vector3.ZERO, INF)
+	check(calls.has("BACKFLIP") and calls.has("DOUBLE BACKFLIP"), "two flips are a DOUBLE BACKFLIP (%s)" % [calls])
+	calls.clear()
+	# A pitch loop that climbs 6 m at speed is a power loop.
+	var steps := int(0.9 / DT)
+	for i in steps:
+		var climb := sin(PI * float(i) / steps) * 6.0
+		t.update(DT, Vector3(deg_to_rad(420), 0, 0), basis, pos + Vector3(0, climb, 0), Vector3(0, 0, -12), INF)
+	check(calls.has("POWER LOOP"), "a climbing loop is a POWER LOOP (%s)" % [calls])
+	calls.clear()
+	# Small corrections are not tricks.
+	for i in 480:
+		t.update(DT, Vector3(sin(i * 0.1), 0, cos(i * 0.1)) * 1.5, basis, pos, Vector3.ZERO, INF)
+	check(calls.is_empty(), "small corrections don't count as tricks")
+
+
+func _test_settings_roundtrip() -> void:
+	print("settings")
+	var path := "user://test_settings.cfg"
+	var a := GameSettings.new(path)
+	a.set_value("fov", 120.0)
+	a.set_value("airmode", false)
+	a.best_lap = 42.5
+	a.gaps_found = PackedStringArray(["Bando window"])
+	a.save_file()
+	var b := GameSettings.new(path)
+	b.load_file()
+	check(is_equal_approx(b.get_value("fov"), 120.0) and b.get_value("airmode") == false, "settings survive a restart")
+	check(is_equal_approx(b.best_lap, 42.5) and b.gaps_found.has("Bando window"), "records survive a restart")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

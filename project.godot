@@ -42,3 +42,10 @@ environment/sdfgi/frames_to_converge=2
 environment/ssao/half_size=true
 scaling_3d/mode=1
 scaling_3d/scale=0.7
+
+[shader_globals]
+
+drone_wash={
+"type": "vec4",
+"value": Vector4(0, -1000, 0, 0)
+}

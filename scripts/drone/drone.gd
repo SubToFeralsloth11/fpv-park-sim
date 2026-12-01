@@ -1,13 +1,27 @@
 class_name Drone
 extends RigidBody3D
 ## The player quad: keyboard sticks -> FlightModel -> forces on this rigid body.
-## Handles arming, crash detection from impact velocity, and reset to the pad.
+## Handles arming, crash detection from impact velocity, prop damage from
+## lighter hits, ground effect height, wind, per-flight stats and resets.
 
 signal crashed(impact_speed: float)
 signal was_reset
+## Any knock harder than a touch: speed is the velocity change in m/s.
+signal impacted(speed: float)
+signal arm_changed(is_armed: bool)
+## Emitted on disarm after a flight with the Betaflight-style summary.
+signal flight_ended(stats: Dictionary)
 
 const UPTILTS := [0.0, 10.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0]
 const SPAWN_LIFT := 0.08
+## Wind presets: calm, breeze, gusty (mean m/s, gust m/s).
+const WIND_LEVELS := [
+	{"name": "CALM", "mean": Vector3(0.3, 0, 0.2), "gust": 0.4},
+	{"name": "BREEZE", "mean": Vector3(1.8, 0, 1.1), "gust": 2.2},
+	{"name": "GUSTY", "mean": Vector3(3.6, 0, 2.4), "gust": 4.5},
+]
+## Hits below this just bounce; between this and crash_impact_speed chip a prop.
+const PROP_STRIKE_SPEED := 3.5
 
 ## A single hit that changes velocity by more than this breaks props: crash.
 @export var crash_impact_speed := 11.0
@@ -24,16 +38,28 @@ var arm_block_timer := 0.0
 ## Optional {throttle, yaw, pitch, roll} used instead of the keyboard (tests, demos).
 var stick_override: Variant = null
 var spawn_transform := Transform3D.IDENTITY
+## Chipped props from harder knocks (can be turned off in the menu).
+var prop_damage_enabled := true
+var wind_level := 1
+# Per-flight stats, reset on arming.
+var max_altitude := 0.0
+var max_distance := 0.0
+var min_voltage := 99.0
+var flight_start_mah := 0.0
 var uptilt_index := 3
 var fpv_camera: Camera3D
 var visual: DroneVisual
 var audio: MotorAudio
+var sounds: DroneSounds
+var fx: DroneFX
 ## Mean breeze; gusts are layered on top, and it dies down under a roof.
 @export var wind_mean := Vector3(1.8, 0.0, 1.1)
 @export var wind_gust := 2.2
 
 var _expected_velocity := Vector3.ZERO
 var _reset_pending := false
+var _pending_transform := Transform3D.IDENTITY
+var _ground_tick := 0
 var _reset_interp := false
 var _throttle := 0.0
 var _yaw := 0.0
@@ -86,6 +112,19 @@ func _ready() -> void:
 	audio = MotorAudio.new()
 	audio.model = model
 	add_child(audio)
+	sounds = DroneSounds.new()
+	add_child(sounds)
+	fx = DroneFX.new()
+	fx.drone = self
+	add_child(fx)
+	impacted.connect(sounds.impact)
+	arm_changed.connect(func(on: bool) -> void:
+		if on:
+			sounds.arm()
+		else:
+			sounds.disarm())
+	crashed.connect(func(_s: float) -> void: sounds.set_lost(true))
+	was_reset.connect(func() -> void: sounds.set_lost(false))
 
 
 func set_spawn(t: Transform3D) -> void:
@@ -96,8 +135,8 @@ func set_spawn(t: Transform3D) -> void:
 
 
 func reset_to_spawn() -> void:
-	_reset_pending = true
-	armed = false
+	_teleport(spawn_transform)
+	_set_armed(false)
 	is_crashed = false
 	flight_time = 0.0
 	top_speed = 0.0
@@ -107,9 +146,56 @@ func reset_to_spawn() -> void:
 	was_reset.emit()
 
 
+## Practice helper: put the quad back upright where it is, disarmed, same pack.
+func recover_here() -> void:
+	var fwd := -global_basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.01:
+		fwd = Vector3.FORWARD
+	_teleport(Transform3D(Basis.looking_at(fwd.normalized(), Vector3.UP), global_position + Vector3.UP * 0.3))
+	_set_armed(false)
+	is_crashed = false
+	sounds.set_lost(false)
+	sticks.reset()
+	model.reset_controller()
+
+
+func set_wind_level(level: int) -> void:
+	wind_level = posmod(level, WIND_LEVELS.size())
+	wind_mean = WIND_LEVELS[wind_level].mean
+	wind_gust = WIND_LEVELS[wind_level].gust
+
+
+func set_fov(deg: float) -> void:
+	fpv_camera.fov = deg
+
+
+func _teleport(t: Transform3D) -> void:
+	_pending_transform = t
+	_reset_pending = true
+
+
+func _set_armed(value: bool) -> void:
+	if armed == value:
+		return
+	armed = value
+	if armed:
+		max_altitude = 0.0
+		max_distance = 0.0
+		min_voltage = model.voltage
+		flight_start_mah = model.mah_used
+		flight_time = 0.0
+	elif flight_time > 1.0:
+		flight_ended.emit({
+			"time": flight_time, "top_speed": top_speed * 3.6, "max_altitude": max_altitude,
+			"max_distance": max_distance, "mah": model.mah_used - flight_start_mah, "min_voltage": min_voltage,
+			"crashed": is_crashed})
+	arm_changed.emit(armed)
+
+
 func toggle_arm() -> void:
 	if armed:
-		armed = false
+		_set_armed(false)
 		model.turtle = false
 		return
 	if is_crashed:
@@ -119,14 +205,19 @@ func toggle_arm() -> void:
 	elif model.voltage < model.cells * 3.3:
 		_block("BATTERY LOW")
 	else:
-		armed = true
+		_set_armed(true)
+		top_speed = 0.0
 		# Lying on its back: arm into turtle mode to flip it over with the sticks.
 		model.turtle = global_basis.y.y < -0.3 and linear_velocity.length() < 1.0
 		model.reset_controller()
 
 
 func cycle_uptilt() -> void:
-	uptilt_index = (uptilt_index + 1) % UPTILTS.size()
+	set_uptilt_index(uptilt_index + 1)
+
+
+func set_uptilt_index(index: int) -> void:
+	uptilt_index = posmod(index, UPTILTS.size())
 	_apply_uptilt()
 
 
@@ -169,14 +260,31 @@ func _physics_process(delta: float) -> void:
 		_roll = sticks.roll
 	if armed:
 		flight_time += delta
+		var from_pad := global_position - spawn_transform.origin
+		max_altitude = maxf(max_altitude, from_pad.y)
+		max_distance = maxf(max_distance, Vector2(from_pad.x, from_pad.z).length())
+		min_voltage = minf(min_voltage, model.voltage)
+		top_speed = maxf(top_speed, linear_velocity.length())
 		if model.turtle and global_basis.y.y > 0.0:
 			# Past vertical: gravity finishes the flip, the props stop.
-			armed = false
 			model.turtle = false
 			model.motor_speed.fill(0.0)
+			_set_armed(false)
 	arm_block_timer = maxf(0.0, arm_block_timer - delta)
-	top_speed = maxf(top_speed, linear_velocity.length())
+	var cell := model.voltage / model.cells
+	sounds.set_low_battery(armed and cell < 3.45)
+	if is_crashed:
+		visual.led_state = DroneVisual.Led.CRASHED
+	elif not armed:
+		visual.led_state = DroneVisual.Led.DISARMED
+	elif model.turtle:
+		visual.led_state = DroneVisual.Led.TURTLE
+	elif cell < 3.5:
+		visual.led_state = DroneVisual.Led.LOW_BATTERY
+	else:
+		visual.led_state = DroneVisual.Led.ARMED
 	_update_wind(delta)
+	_update_ground_distance()
 	if audio:
 		audio.airspeed = linear_velocity.length()
 	# Lost in the void or far away: put it back.
@@ -188,7 +296,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if _reset_pending:
 		_reset_pending = false
 		_reset_interp = true
-		state.transform = spawn_transform
+		state.transform = _pending_transform
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
 		_expected_velocity = Vector3.ZERO
@@ -199,14 +307,41 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var impact := (v - _expected_velocity).length()
 	if state.get_contact_count() > 0 and impact > 1.0:
 		last_impact = impact
+		impacted.emit(impact)
 		if armed and impact > crash_impact_speed:
 			is_crashed = true
-			armed = false
 			crashed.emit(impact)
+			_set_armed(false)
+		elif impact > PROP_STRIKE_SPEED and prop_damage_enabled and model.motor_speed[0] + model.motor_speed[2] > 0.1:
+			_strike_prop(state, impact)
 	model.step(dt, state.transform.basis, v, state.angular_velocity, _throttle, _yaw, _pitch, _roll, armed)
 	state.apply_central_force(model.force)
 	state.apply_torque(model.torque)
 	_expected_velocity = v + (model.force / mass + state.total_gravity) * dt
+
+
+## The prop nearest the contact takes the hit; harder knocks chip more off.
+func _strike_prop(state: PhysicsDirectBodyState3D, impact: float) -> void:
+	var local := state.transform.affine_inverse() * state.get_contact_local_position(0)
+	var nearest := 0
+	var best := INF
+	for i in 4:
+		var p: Vector2 = FlightModel.MOTOR_POS[i] * model.arm
+		var d := Vector2(local.x, local.z).distance_squared_to(p)
+		if d < best:
+			best = d
+			nearest = i
+	var damage := (impact - PROP_STRIKE_SPEED) / (crash_impact_speed - PROP_STRIKE_SPEED) * 0.6
+	model.prop_health[nearest] = maxf(model.prop_health[nearest] - damage, 0.15)
+
+
+func indoors() -> bool:
+	return _shelter > 0.5
+
+
+func worst_prop() -> float:
+	var h := model.prop_health
+	return minf(minf(h.x, h.y), minf(h.z, h.w))
 
 
 func current_sticks() -> Vector4:
@@ -228,3 +363,15 @@ func _update_wind(delta: float) -> void:
 		n.get_noise_2d(_wind_time * 9.0, 80.0)) * wind_gust * 2.0
 	var target := (wind_mean + gust) * (1.0 - 0.9 * _shelter)
 	model.wind = model.wind.lerp(target, 1.0 - exp(-delta * 1.5))
+
+
+func _update_ground_distance() -> void:
+	_ground_tick -= 1
+	if _ground_tick > 0:
+		return
+	_ground_tick = 3
+	var from := global_position
+	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.2)
+	query.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	model.ground_distance = from.distance_to(hit.position) if not hit.is_empty() else INF
