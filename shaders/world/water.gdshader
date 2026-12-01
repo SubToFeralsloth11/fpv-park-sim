@@ -11,6 +11,8 @@ uniform sampler2D wave_a : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform vec3 deep_color : source_color = vec3(0.015, 0.035, 0.03);
 uniform vec3 shallow_color : source_color = vec3(0.13, 0.12, 0.07);
 
+global uniform vec4 drone_wash;
+
 varying vec3 wpos;
 varying float depth;
 
@@ -25,7 +27,16 @@ void fragment() {
 	vec2 t = vec2(TIME);
 	vec3 na = texture(wave_a, p * 0.09 + t * vec2(0.012, 0.007)).rgb;
 	vec3 nb = texture(wave_a, p * 0.23 - t * vec2(0.009, 0.015)).rgb;
-	NORMAL_MAP = normalize(mix(na, nb, 0.5));
+	vec3 nm = mix(na, nb, 0.5);
+	// Prop-wash ripples: rings running outward under the quad.
+	vec2 dw = p - drone_wash.xz;
+	float dl = length(dw);
+	float wash = drone_wash.w * (1.0 - smoothstep(0.5, 4.0, dl));
+	if (wash > 0.001) {
+		float ring = sin(dl * 14.0 - TIME * 18.0) * exp(-dl * 0.6) * wash;
+		nm.xy += (dw / max(dl, 0.05)) * ring * 0.35;
+	}
+	NORMAL_MAP = normalize(nm);
 	NORMAL_MAP_DEPTH = 0.35;
 	float murk = 1.0 - exp(-depth * 2.5);
 	ALBEDO = mix(shallow_color, deep_color, murk);

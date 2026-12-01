@@ -5,6 +5,10 @@ extends RefCounted
 
 static var _scenes := {}
 static var _shapes := {}
+static var _blob_mesh: QuadMesh
+static var _bag_mat: StandardMaterial3D
+const SHAPE_CACHE := "user://shape_cache_v1/"
+const NO_BLOB := ["street_lamp_01", "fern_02", "flower_empodium", "shrub_03", "hanging_industrial_lamp", "modern_ceiling_lamp_01", "potted_plant_04"]
 
 
 static func model(id: String) -> PackedScene:
@@ -23,13 +27,28 @@ static func place(parent: Node, id: String, xf: Transform3D, collide := "convex"
 		gi.visibility_range_end_margin = 3.0
 		if vis <= 60.0:
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if id == "trashbag":
+		# Glossy black bin-bag plastic (the scanned texture read as rock).
+		if _bag_mat == null:
+			_bag_mat = StandardMaterial3D.new()
+			_bag_mat.albedo_color = Color(0.025, 0.026, 0.03)
+			_bag_mat.roughness = 0.22
+			_bag_mat.metallic_specular = 0.7
+			_bag_mat.clearcoat_enabled = true
+			_bag_mat.clearcoat_roughness = 0.15
+		for gi in inst.find_children("*", "GeometryInstance3D", true, false):
+			gi.material_override = _bag_mat
+	var meshes := inst.find_children("*", "MeshInstance3D", true, false)
+	if not NO_BLOB.has(id):
+		_blob(inst, meshes, vis)
 	if collide == "":
 		return inst
 	var body := StaticBody3D.new()
 	body.name = "Collision"
-	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+	var k := 0
+	for mi in meshes:
 		var m: Mesh = mi.mesh
-		var rel: Transform3D = inst.global_transform.affine_inverse() * mi.global_transform if inst.is_inside_tree() else _rel(inst, mi)
+		var rel: Transform3D = _rel(inst, mi)
 		var cs := CollisionShape3D.new()
 		if collide == "box":
 			var bs := BoxShape3D.new()
@@ -39,11 +58,64 @@ static func place(parent: Node, id: String, xf: Transform3D, collide := "convex"
 			cs.transform = rel * Transform3D(Basis(), ab.get_center())
 		else:
 			if not _shapes.has(m):
-				_shapes[m] = m.create_convex_shape(true, true)
+				_shapes[m] = _cached_hull(id, k, m)
 			cs.shape = _shapes[m]
 			cs.transform = rel
 		body.add_child(cs)
+		k += 1
 	inst.add_child(body)
+	return inst
+
+
+## Convex hulls are slow to compute; keep them on disk between runs.
+static func _cached_hull(id: String, k: int, m: Mesh) -> Shape3D:
+	var path := SHAPE_CACHE + "%s_%d.res" % [id, k]
+	if ResourceLoader.exists(path):
+		var s = load(path)
+		if s is Shape3D:
+			return s
+	var shape := m.create_convex_shape(true, true)
+	DirAccess.make_dir_recursive_absolute(SHAPE_CACHE)
+	ResourceSaver.save(shape, path)
+	return shape
+
+
+## Soft contact shadow under furniture (SSAO is off at the performance preset).
+static func _blob(inst: Node3D, meshes: Array, vis: float) -> void:
+	var ab := AABB()
+	var first := true
+	for mi in meshes:
+		var b: AABB = _rel(inst, mi) * (mi as MeshInstance3D).mesh.get_aabb()
+		ab = b if first else ab.merge(b)
+		first = false
+	if first or ab.size.y > 2.6 or ab.position.y > 0.3:
+		return
+	if _blob_mesh == null:
+		_blob_mesh = QuadMesh.new()
+		_blob_mesh.orientation = PlaneMesh.FACE_Y
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/world/blob.gdshader")
+		_blob_mesh.material = mat
+	var q := MeshInstance3D.new()
+	q.mesh = _blob_mesh
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q.visibility_range_end = minf(vis, 45.0)
+	var c := ab.get_center()
+	q.transform = Transform3D(Basis().scaled(Vector3(ab.size.x * 1.35 + 0.2, 1.0, ab.size.z * 1.35 + 0.2)), Vector3(c.x, ab.position.y + 0.015, c.z))
+	inst.add_child(q)
+
+
+## Hangs a ceiling fixture so the top of its bounds touches `ceiling_point` (minus `drop`).
+static func hang(parent: Node, id: String, ceiling_point: Vector3, drop: float) -> Node3D:
+	var inst := place(parent, id, xf(ceiling_point), "box", 60.0)
+	var top := -1e9
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh is QuadMesh:
+			continue
+		var b: AABB = _rel(inst, mi) * mi.mesh.get_aabb()
+		top = maxf(top, b.end.y)
+	if top > -1e8:
+		inst.position.y -= top + 0.01 + drop
 	return inst
 
 
@@ -151,6 +223,8 @@ static func xf(pos: Vector3, yaw := 0.0, s := 1.0) -> Transform3D:
 
 # ---------------------------------------------------------------- park
 var terrain: WorldTerrain
+var keepout: Array = []
+var taken: Array = []  # Vector3(x, z, radius) of placed props, so nothing overlaps
 var rng := RandomNumberGenerator.new()
 
 
@@ -190,17 +264,27 @@ func _path_furniture(root: Node3D) -> void:
 			if dist > next_lamp:
 				next_lamp += lamp_every
 				var p := pts[k] + nrm * 2.2 * side
-				if _free(p, 1.5):
+				if _free(p, 1.5) and _claim(p, 0.8):
 					place(root, "street_lamp_01", xf(_ground(p.x, p.y) - Vector3(0, 0.05, 0), atan2(nrm.x, nrm.y) * side), "convex", 80.0)
 			if dist > next_bench:
 				next_bench += bench_every + rng.randf_range(-6, 6)
 				var p := pts[k] - nrm * 2.1 * side
-				if _free(p, 2.0):
+				if _free(p, 2.0) and _claim(p, 1.2):
 					var yaw := atan2(-nrm.x * side, -nrm.y * side)
 					place(root, "painted_wooden_bench", xf(_ground(p.x, p.y), yaw))
-					var bp := p + dir * 1.6
-					place(root, "metal_trash_can", xf(_ground(bp.x, bp.y), rng.randf() * TAU), "convex", 60.0)
+					var bp := p + dir * 1.7
+					if _claim(bp, 0.45):
+						place(root, "metal_trash_can", xf(_ground(bp.x, bp.y), rng.randf() * TAU), "convex", 60.0)
 				side = -side
+
+
+## Reserves a circle for a prop; false if it would overlap one already placed.
+func _claim(p: Vector2, r: float) -> bool:
+	for t in taken:
+		if Vector2(t.x, t.y).distance_to(p) < t.z + r:
+			return false
+	taken.append(Vector3(p.x, p.y, r))
+	return true
 
 
 func _free(p: Vector2, r: float) -> bool:
@@ -212,7 +296,7 @@ func _free(p: Vector2, r: float) -> bool:
 		return false
 	if Rect2(-47, -41, 34, 22).grow(r).has_point(p) or Rect2(14, -37, 28, 18).grow(r).has_point(p):
 		return false
-	return true
+	return not WorldCourse.blocked(keepout, p, r)
 
 
 func _pond_rocks(root: Node3D) -> void:
@@ -225,6 +309,8 @@ func _pond_rocks(root: Node3D) -> void:
 	for k in 10:
 		var a := rng.randf() * TAU
 		var e := Vector2(cos(a) * WorldTerrain.POND_R.x, sin(a) * WorldTerrain.POND_R.y).rotated(WorldTerrain.POND_ROT) * rng.randf_range(1.08, 1.2) + WorldTerrain.POND_C
+		if not _claim(e, 0.8):
+			continue
 		place(root, "fern_02", xf(_ground(e.x, e.y), rng.randf() * TAU, rng.randf_range(0.9, 1.4)), "", 50.0)
 
 
@@ -239,10 +325,14 @@ func _scatter(root: Node3D) -> void:
 			continue
 		var r := rng.randf()
 		var g := _ground(p.x, p.y)
+		if not _claim(p, 1.6):
+			continue
 		if r < 0.45:
 			var n := rng.randi_range(1, 3)
 			for k in n:
 				var o := Vector2(rng.randf_range(-1.8, 1.8), rng.randf_range(-1.8, 1.8))
+				if not _claim(p + o, 0.9):
+					continue
 				place(root, "shrub_03", xf(_ground(p.x + o.x, p.y + o.y), rng.randf() * TAU, rng.randf_range(0.8, 1.3)), "box", 60.0)
 		elif r < 0.75:
 			place(root, "tree_stump_01", xf(g - Vector3(0, 0.05, 0), rng.randf() * TAU, rng.randf_range(0.9, 1.3)), "convex", 50.0)
@@ -264,21 +354,31 @@ func _scatter(root: Node3D) -> void:
 	# Flower beds and shrub borders near the plaza, pavilion and pond.
 	for bed in [Vector2(-8, -2), Vector2(9, -2), Vector2(12, -38), Vector2(44, -24), Vector2(-24, 8), Vector2(6, 26)]:
 		for k in 9:
-			var o := Vector2(rng.randf_range(-2.2, 2.2), rng.randf_range(-1.2, 1.2))
+			var o := Vector2((k % 3 - 1) * 1.6 + rng.randf_range(-0.2, 0.2), (k / 3 - 1) * 1.05 + rng.randf_range(-0.1, 0.1))
 			var q: Vector2 = bed + o
-			place(root, "flower_empodium", xf(_ground(q.x, q.y), rng.randf() * TAU, rng.randf_range(0.9, 1.4)), "", 45.0)
+			if not _claim(q, 0.3):
+				continue
+			place(root, "flower_empodium", xf(_ground(q.x, q.y), rng.randf() * TAU, rng.randf_range(0.8, 1.1)), "", 45.0)
 		for k in 3:
-			var q: Vector2 = bed + Vector2(rng.randf_range(-3.5, 3.5), (-2.0 if rng.randf() < 0.5 else 2.0))
+			var q: Vector2 = bed + Vector2(-3.0 + k * 3.0 + rng.randf_range(-0.4, 0.4), (-2.7 if k % 2 == 0 else 2.7))
+			if not _claim(q, 0.9):
+				continue
 			place(root, "shrub_03", xf(_ground(q.x, q.y), rng.randf() * TAU, rng.randf_range(0.8, 1.1)), "box", 60.0)
 	for sb in [Vector2(14, -37.5), Vector2(20, -38), Vector2(36, -38), Vector2(42, -33), Vector2(42, -22), Vector2(-49, -18), Vector2(-12, -26)]:
+		if not _claim(sb, 0.9):
+			continue
 		place(root, "shrub_03", xf(_ground(sb.x, sb.y), rng.randf() * TAU, rng.randf_range(0.9, 1.25)), "box", 60.0)
 	# Benches looking over the pond.
 	for k in 3:
 		var a := deg_to_rad(-40.0 + k * 35.0)
 		var e := Vector2(cos(a) * WorldTerrain.POND_R.x, sin(a) * WorldTerrain.POND_R.y).rotated(WorldTerrain.POND_ROT) * 1.33 + WorldTerrain.POND_C
 		var to := (WorldTerrain.POND_C - e).normalized()
+		if not _claim(e, 1.2):
+			continue
 		place(root, "painted_wooden_bench", xf(_ground(e.x, e.y), atan2(to.x, to.y)), "convex", 90.0)
-		var bn := e + Vector2(-to.y, to.x) * 1.5
+		var bn := e + Vector2(-to.y, to.x) * 1.7
+		if not _claim(bn, 0.45):
+			continue
 		place(root, "metal_trash_can", xf(_ground(bn.x, bn.y), rng.randf() * TAU), "convex", 60.0)
 
 

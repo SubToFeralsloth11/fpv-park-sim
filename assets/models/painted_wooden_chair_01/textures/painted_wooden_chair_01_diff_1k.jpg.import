@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cyaf5kg48j8lf"
-path="res://.godot/imported/GreenChair_01_diff_1k.jpg-46326d1bd24a063e5b3f469e0204ff3f.ctex"
+uid="uid://d2g7eol8y178m"
+path="res://.godot/imported/painted_wooden_chair_01_diff_1k.jpg-8b1262aad04892e74d9c60a854fda843.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/models/GreenChair_01/textures/GreenChair_01_diff_1k.jpg"
-dest_files=["res://.godot/imported/GreenChair_01_diff_1k.jpg-46326d1bd24a063e5b3f469e0204ff3f.ctex"]
+source_file="res://assets/models/painted_wooden_chair_01/textures/painted_wooden_chair_01_diff_1k.jpg"
+dest_files=["res://.godot/imported/painted_wooden_chair_01_diff_1k.jpg-8b1262aad04892e74d9c60a854fda843.ctex"]
 
 [params]
 

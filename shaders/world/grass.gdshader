@@ -15,6 +15,8 @@ uniform float fade_end = 29.0;
 uniform vec3 grass_tint : source_color = vec3(0.86, 0.92, 0.78);
 uniform vec3 mow_center = vec3(0.0, 0.0, 40.0);  // launch spot: mown short
 
+global uniform vec4 drone_wash;  // xyz = quad position, w = prop-wash strength 0..1
+
 varying vec3 base_col;
 varying float hfac;
 
@@ -54,6 +56,17 @@ void vertex() {
 	float bend = (sin(t * 2.3 + world.x * 0.7 + world.y * 0.4) * 0.25 + gust * 1.3) * UV.y * UV.y;
 	v.x += bend * 0.18 * hscale;
 	v.z += bend * 0.07 * hscale;
+	// Prop wash: blades flatten radially away from the quad and flutter.
+	vec2 dw = world - drone_wash.xz;
+	float dl = length(dw);
+	float wash = drone_wash.w * (1.0 - smoothstep(0.3, 2.6, dl));
+	if (wash > 0.001) {
+		vec2 away = dw / max(dl, 0.05);
+		float tip = UV.y * UV.y;
+		v.xz += away * wash * 0.22 * tip * hscale;
+		v.xz += away * sin(t * 31.0 + hash(seed) * 20.0) * wash * 0.03 * tip;
+		v.y *= 1.0 - wash * 0.55;
+	}
 	VERTEX = v + vec3(local.x, h - chunk.y, local.y);
 	vec3 gc = textureLod(grass_col, world * 0.32, 4.0).rgb;
 	gc *= grass_tint * mix(0.78, 1.12, vnoise(world * 0.025 + 3.0));

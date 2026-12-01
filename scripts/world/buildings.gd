@@ -78,7 +78,7 @@ func _bando(world: Node3D) -> void:
 	_slab_debris(b, holes[1][1], FH, slabm, block)
 	_slab_debris(b, holes[2][1], FH * 2, slabm, block)
 	_slab_debris(b, holes[3][1], FH * 3, slabm, block)
-	_rubble(b, Vector3(-32.6, 0, -40.6), 1.3, block)  # outside the broken back wall
+	_rubble(b, Vector3(-37.5, 0, -41.2), 1.3, block)  # outside the back wall, clear of the breach
 	_rubble(b, Vector3(-32.6, 0, -38.2), 1.6, block)
 	# --- Columns.
 	for f in 3:
@@ -116,7 +116,7 @@ func _bando(world: Node3D) -> void:
 		["Barrel_01", Vector3(-43, 0, -23), "convex"], ["Barrel_01", Vector3(-42.2, 0, -23.4), "convex"],
 		["Barrel_01", Vector3(-17.5, 0, -33), "convex"], ["Barrel_01", Vector3(-23, FH, -24), "convex"],
 		["Barrel_01", Vector3(-40, FH * 2, -34), "convex"], ["Barrel_01", Vector3(-17.5, FH * 2, -24), "convex"],
-		["wooden_crate_01", Vector3(-36, 0, -34), "box"], ["wooden_crate_01", Vector3(-35.2, 0, -33.3), "box"],
+		["wooden_crate_01", Vector3(-37.0, 0, -30.6), "box"], ["wooden_crate_01", Vector3(-36.6, 0, -29.5), "box"],
 		["wooden_crate_01", Vector3(-21, FH, -37), "box"], ["wooden_crate_01", Vector3(-30, FH * 2, -37.5), "box"],
 		["plastic_crate_01", Vector3(-19, 0, -23), "box"], ["plastic_crate_01", Vector3(-27, FH, -22.5), "box"],
 		["plastic_crate_01", Vector3(-44, FH * 2, -23), "box"], ["WetFloorSign_01", Vector3(-33, 0, -23), "box"],
@@ -126,7 +126,7 @@ func _bando(world: Node3D) -> void:
 	for k in 14:
 		var f := k % 3
 		var p := Vector3(rng.randf_range(-44, -16), f * FH + 0.03, rng.randf_range(-38, -22))
-		if Rect2(-44.8, -38.8, 6.5, 3.8).has_point(Vector2(p.x, p.z)):
+		if Rect2(-44.8, -38.8, 6.5, 3.8).has_point(Vector2(p.x, p.z)) or _near_structure(p, f):
 			continue
 		WorldProps.place(root, "trashbag", WorldProps.xf(p, rng.randf() * TAU, rng.randf_range(0.8, 1.1)), "box")
 	# Concrete barriers + fence outside, a classic gap to thread.
@@ -136,10 +136,10 @@ func _bando(world: Node3D) -> void:
 	_chainlink(root, Vector3(-13.0, 0, -42.0), Vector3(-46.5, 0, -42.0))
 	# --- Lights: dim hanging industrial lamps, one per bay group per floor.
 	for f in 3:
-		for lx in [-38.0, -27.5, -20.0]:
-			var lz := -27.0 if f != 1 else -31.0
+		for lx in [-37.5, -32.5, -23.5]:
+			var lz := -29.5
 			var ceiling := (f + 1) * FH - 0.3
-			WorldProps.place(root, "hanging_industrial_lamp", WorldProps.xf(Vector3(lx, ceiling - 0.9, lz)), "")
+			WorldProps.hang(root, "hanging_industrial_lamp", Vector3(lx, ceiling, lz), 0.9)
 			var l := OmniLight3D.new()
 			l.position = Vector3(lx, ceiling - 1.05, lz)
 			l.light_color = Color(1.0, 0.78, 0.5)
@@ -159,6 +159,22 @@ func _bando(world: Node3D) -> void:
 		probe.ambient_color_energy = 0.5
 		probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		root.add_child(probe)
+
+
+## True if a floor-level point is within 0.7 m of a column, partition wall or slab hole.
+func _near_structure(p: Vector3, f: int) -> bool:
+	var cx := fposmod(p.x + 45.0, 5.0)
+	var cz := fposmod(p.z + 39.0, 6.0)
+	if (cx < 0.7 or cx > 4.3) and (cz < 0.7 or cz > 5.3):
+		return true
+	if f == 0 and absf(p.z + 27.0) < 0.7 and p.x > -35.5 and p.x < -24.5:
+		return true
+	if f == 1 and absf(p.x + 25.0) < 0.7:
+		return true
+	for h in [Rect2(-31.5, -32.0, 6.0, 5.6), Rect2(-23.5, -35.0, 5.2, 5.8), Rect2(-35.0, -27.5, 5.0, 4.6)]:
+		if h.has_point(Vector2(p.x, p.z)):
+			return true
+	return false
 
 
 func _slab_debris(b: WorldGeo.Batch, hole: Rect2, y_top: float, slabm: Material, block: Material) -> void:
@@ -261,7 +277,7 @@ func _pavilion(world: Node3D) -> void:
 	var b := WorldGeo.Batch.new()
 	var glass_b := WorldGeo.Batch.new()
 	glass_b.cast_shadows = false
-	var plaster := WorldGeo.tri("plaster", 0.35, Color(0.8, 0.78, 0.75), 0.0)
+	var plaster := WorldGeo.tri("plaster", 0.35, Color(0.64, 0.62, 0.59), 0.0)
 	var conc := WorldGeo.tri("concrete_smooth", 0.25, Color(0.9, 0.89, 0.87), 0.12)
 	var tiles := WorldGeo.tri("woodfloor", 0.45, Color(0.62, 0.52, 0.42), 0.0, 0.1)
 	tiles.set_shader_parameter("specular", 0.2)
@@ -353,7 +369,7 @@ func _pavilion(world: Node3D) -> void:
 		for k in 3:
 			var a := TAU * k / 3.0 + rng.randf_range(-0.3, 0.3)
 			var o := Vector3(sin(a), 0, cos(a)) * 0.85
-			WorldProps.place(root, "GreenChair_01", WorldProps.xf(p + o, a + PI + rng.randf_range(-0.25, 0.25)), "box", 60.0)
+			WorldProps.place(root, "painted_wooden_chair_01", WorldProps.xf(p + o, a + PI + rng.randf_range(-0.25, 0.25)), "box", 60.0)
 	for k in 4:
 		WorldProps.place(root, "metal_stool_02", WorldProps.xf(Vector3(32.8 + k * 1.4, 0.08, -29.8), rng.randf() * TAU), "box", 60.0)
 	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(21.5, 0.08, -34.55), 0.0), "box", 60.0)
@@ -371,7 +387,7 @@ func _pavilion(world: Node3D) -> void:
 		WorldProps.place(root, "potted_plant_04", WorldProps.xf(p, rng.randf() * TAU, 1.3), "box", 60.0)
 	# --- Lights.
 	for lp in [Vector3(21.5, ry - 0.45, -27.2), Vector3(26.5, ry - 0.45, -27.2), Vector3(33, fy - 0.4, -26), Vector3(37, fy - 0.4, -26), Vector3(33, ry - 0.45, -27.5), Vector3(24, ry - 0.45, -33)]:
-		WorldProps.place(root, "modern_ceiling_lamp_01", WorldProps.xf(lp), "box")
+		WorldProps.hang(root, "modern_ceiling_lamp_01", Vector3(lp.x, ry - 0.4 if lp.y > 6.0 else fy - 0.35, lp.z), 0.0)
 		var l := OmniLight3D.new()
 		l.position = lp - Vector3(0, 0.5, 0)
 		l.light_color = Color(1.0, 0.84, 0.66)

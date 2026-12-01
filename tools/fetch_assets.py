@@ -14,9 +14,9 @@ MODELS = [
     "wooden_crate_01", "trashbag", "hanging_industrial_lamp", "modern_ceiling_lamp_01", "Sofa_01",
     
     "Shelf_01", "WetFloorSign_01", "fire_hydrant", "plastic_crate_01",
-    "round_wooden_table_02", "GreenChair_01", "metal_stool_02", "modern_arm_chair_01",
+    "round_wooden_table_02", "metal_stool_02", "modern_arm_chair_01",
     "modern_coffee_table_01", "mid_century_lounge_chair", "potted_plant_04", "flower_empodium",
-    "planter_box_02", "wooden_picnic_table",
+    "planter_box_02", "wooden_picnic_table", "painted_wooden_chair_01",
 ]
 # name -> (ambientCG id, resolution)
 TEXTURES = {

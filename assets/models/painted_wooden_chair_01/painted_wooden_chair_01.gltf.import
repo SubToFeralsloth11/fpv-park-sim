@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://c8ffc1s3j27mn"
-path="res://.godot/imported/GreenChair_01.gltf-53117f6523205eeb0c7eb501e25cec8c.scn"
+uid="uid://itypg7q6e5yx"
+path="res://.godot/imported/painted_wooden_chair_01.gltf-5fb8a39c2878e0a71ecffc3857d28694.scn"
 
 [deps]
 
-source_file="res://assets/models/GreenChair_01/GreenChair_01.gltf"
-dest_files=["res://.godot/imported/GreenChair_01.gltf-53117f6523205eeb0c7eb501e25cec8c.scn"]
+source_file="res://assets/models/painted_wooden_chair_01/painted_wooden_chair_01.gltf"
+dest_files=["res://.godot/imported/painted_wooden_chair_01.gltf-5fb8a39c2878e0a71ecffc3857d28694.scn"]
 
 [params]
 

@@ -3,21 +3,28 @@ extends Node3D
 ## Static nodes (environment, sun, spawn/pilot markers) live in world.tscn.
 
 var terrain: WorldTerrain
+var course: WorldCourse
+var keepout: Array = []
 
 
 func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	terrain = WorldTerrain.new()
-	print("  terrain data %d ms" % (Time.get_ticks_msec() - t0))
+	course = WorldCourse.new(terrain)
+	keepout = course.keepouts()
 	terrain.build(self)
-	print("  terrain build %d ms" % (Time.get_ticks_msec() - t0))
 	var trees := WorldTrees.new()
-	print("  tree gen %d ms" % (Time.get_ticks_msec() - t0))
-	trees.place(self, _tree_spots(), "Trees")
-	print("  tree place %d ms" % (Time.get_ticks_msec() - t0))
+	var tree_spots := _tree_spots()
+	trees.place(self, tree_spots, "Trees")
 	WorldBuildings.new().build(self)
-	print("  buildings %d ms" % (Time.get_ticks_msec() - t0))
-	WorldProps.new().build(self, terrain)
+	var props := WorldProps.new()
+	props.keepout = keepout.duplicate()
+	for t in tree_spots:
+		var tp: Vector3 = t[0]
+		if maxf(absf(tp.x), absf(tp.z)) < 130.0:
+			props.keepout.append(Vector3(tp.x, tp.z, 2.0))
+	props.build(self, terrain)
+	course.build(self)
 	print("World built in %d ms" % (Time.get_ticks_msec() - t0))
 
 
@@ -35,6 +42,11 @@ func _tree_spots() -> Array:
 			continue
 		taken.append(p)
 		out.append([Vector3(p.x, terrain.height_at(p.x, p.y) - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.85, 1.2), rng.randi() % WorldTrees.VARIANTS, true])
+	# Twin oaks: a deliberate gap to thread.
+	for k in WorldCourse.TWIN_OAKS.size():
+		var p: Vector2 = WorldCourse.TWIN_OAKS[k]
+		taken.append(p)
+		out.insert(0, [Vector3(p.x, terrain.height_at(p.x, p.y) - 0.1, p.y), PI * k + 0.6, 1.15, 2 + k, true])
 	# Dense tree belt round the park edge so there is no visible boundary.
 	var y := 128.0
 	var step := 10.0
@@ -47,6 +59,18 @@ func _tree_spots() -> Array:
 			if edge > y and not (absf(p.x) < 4.0 and edge < 150):  # keep a road gap visible
 				var h := terrain.height_at(p.x, p.y) if edge < WorldTerrain.HALF else 0.0
 				out.append([Vector3(p.x, h - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.9, 1.35), rng.randi() % WorldTrees.VARIANTS, false])
+			gx += step
+		gz += step
+	# Second, staggered belt row (offset half a cell) to close sight gaps between trunks.
+	gz = -170.0 + step * 0.5
+	while gz < 170.0:
+		var gx := -170.0 + step * 0.5
+		while gx < 170.0:
+			var p := Vector2(gx + rng.randf_range(-2.5, 2.5), gz + rng.randf_range(-2.5, 2.5))
+			var edge := maxf(absf(p.x), absf(p.y))
+			if edge > 140.0 and not (absf(p.x) < 4.0 and edge < 150):
+				var h2 := terrain.height_at(p.x, p.y) if edge < WorldTerrain.HALF else 0.0
+				out.append([Vector3(p.x, h2 - 0.1, p.y), rng.randf() * TAU, rng.randf_range(1.0, 1.4), rng.randi() % WorldTrees.VARIANTS, false])
 			gx += step
 		gz += step
 	return out
@@ -71,4 +95,4 @@ func _tree_ok(p: Vector2, taken: Array[Vector2], spacing: float) -> bool:
 	for q in taken:
 		if q.distance_to(p) < spacing:
 			return false
-	return true
+	return not WorldCourse.blocked(keepout, p, 2.0)
