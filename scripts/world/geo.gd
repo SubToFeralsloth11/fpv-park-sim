@@ -71,7 +71,6 @@ class Batch:
 		if not shapes.is_empty():
 			var body := StaticBody3D.new()
 			body.name = "Collision"
-			root.add_child(body)
 			for sh in shapes:
 				var cs := CollisionShape3D.new()
 				var b := BoxShape3D.new()
@@ -79,6 +78,7 @@ class Batch:
 				cs.shape = b
 				cs.transform = sh[0]
 				body.add_child(cs)
+			root.add_child(body)
 		return root
 
 
@@ -167,6 +167,32 @@ static func stairs(batch: Batch, start: Vector3, dir: Vector3, width: float, ris
 		batch.box(cc, Vector3(width, depth, run), mat, true, basis)
 
 
+static var _noise: ImageTexture
+
+
+## Shared seamless noise: R = 4-octave FBM, G = single octave value noise (8 features per tile).
+static func noise_tex() -> ImageTexture:
+	if _noise == null:
+		var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+		var fbm := FastNoiseLite.new()
+		fbm.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+		fbm.frequency = 8.0 / 256.0
+		fbm.fractal_octaves = 4
+		var one := FastNoiseLite.new()
+		one.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+		one.frequency = 8.0 / 256.0
+		one.fractal_type = FastNoiseLite.FRACTAL_NONE
+		one.seed = 3
+		var a := fbm.get_seamless_image(256, 256, false, false, 0.1)
+		var b := one.get_seamless_image(256, 256, false, false, 0.1)
+		for y in 256:
+			for x in 256:
+				img.set_pixel(x, y, Color(a.get_pixel(x, y).r, b.get_pixel(x, y).r, 0, 1))
+		img.generate_mipmaps()
+		_noise = ImageTexture.create_from_image(img)
+	return _noise
+
+
 static func tri_mat(albedo: Texture2D, normal: Texture2D, rough: Texture2D, scale: float, tint := Color.WHITE, grime := 0.0, rough_offset := 0.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://shaders/world/triplanar.gdshader")
@@ -177,6 +203,7 @@ static func tri_mat(albedo: Texture2D, normal: Texture2D, rough: Texture2D, scal
 	m.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	m.set_shader_parameter("grime", grime)
 	m.set_shader_parameter("rough_offset", rough_offset)
+	m.set_shader_parameter("noise_tex", noise_tex())
 	return m
 
 

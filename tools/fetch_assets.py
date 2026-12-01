@@ -9,11 +9,14 @@ UA = {"User-Agent": "fpv-park-sim-fetch/1.0"}
 HDRI = "kloofendal_48d_partly_cloudy_puresky"
 MODELS = [
     "painted_wooden_bench", "street_lamp_01", "metal_trash_can", "outdoor_table_chair_set_01",
-    "planter_box_01", "potted_plant_01", "potted_plant_02", "shrub_03", "fern_02", "boulder_01",
-    "tree_stump_01", "concrete_road_barrier", "rollershutter_door", "Barrel_01",
+    "planter_box_01", "shrub_03", "fern_02", 
+    "tree_stump_01", "rollershutter_door", "Barrel_01",
     "wooden_crate_01", "trashbag", "hanging_industrial_lamp", "modern_ceiling_lamp_01", "Sofa_01",
-    "ArmChair_01", "CoffeeTable_01", "WoodenTable_01", "WoodenChair_01", "bar_chair_round_01",
+    
     "Shelf_01", "WetFloorSign_01", "fire_hydrant", "plastic_crate_01",
+    "round_wooden_table_02", "GreenChair_01", "metal_stool_02", "modern_arm_chair_01",
+    "modern_coffee_table_01", "mid_century_lounge_chair", "potted_plant_04", "flower_empodium",
+    "planter_box_02", "wooden_picnic_table",
 ]
 # name -> (ambientCG id, resolution)
 TEXTURES = {

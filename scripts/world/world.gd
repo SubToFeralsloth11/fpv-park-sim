@@ -8,10 +8,15 @@ var terrain: WorldTerrain
 func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	terrain = WorldTerrain.new()
+	print("  terrain data %d ms" % (Time.get_ticks_msec() - t0))
 	terrain.build(self)
+	print("  terrain build %d ms" % (Time.get_ticks_msec() - t0))
 	var trees := WorldTrees.new()
+	print("  tree gen %d ms" % (Time.get_ticks_msec() - t0))
 	trees.place(self, _tree_spots(), "Trees")
+	print("  tree place %d ms" % (Time.get_ticks_msec() - t0))
 	WorldBuildings.new().build(self)
+	print("  buildings %d ms" % (Time.get_ticks_msec() - t0))
 	WorldProps.new().build(self, terrain)
 	print("World built in %d ms" % (Time.get_ticks_msec() - t0))
 
@@ -23,25 +28,25 @@ func _tree_spots() -> Array:
 	var taken: Array[Vector2] = []
 	# Park trees: scattered singles and groves, away from paths, plazas, buildings, pond, spawn.
 	var tries := 0
-	while out.size() < 120 and tries < 4000:
+	while out.size() < 150 and tries < 5000:
 		tries += 1
 		var p := Vector2(rng.randf_range(-124, 124), rng.randf_range(-124, 124))
-		if not _tree_ok(p, taken, 7.5):
+		if not _tree_ok(p, taken, 6.5):
 			continue
 		taken.append(p)
 		out.append([Vector3(p.x, terrain.height_at(p.x, p.y) - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.85, 1.2), rng.randi() % WorldTrees.VARIANTS, true])
 	# Dense tree belt round the park edge so there is no visible boundary.
 	var y := 128.0
-	var step := 6.5
-	var gz := -215.0
-	while gz < 215.0:
-		var gx := -215.0
-		while gx < 215.0:
+	var step := 8.5
+	var gz := -175.0
+	while gz < 175.0:
+		var gx := -175.0
+		while gx < 175.0:
 			var p := Vector2(gx + rng.randf_range(-2.8, 2.8), gz + rng.randf_range(-2.8, 2.8))
 			var edge := maxf(absf(p.x), absf(p.y))
 			if edge > y and not (absf(p.x) < 4.0 and edge < 150):  # keep a road gap visible
 				var h := terrain.height_at(p.x, p.y) if edge < WorldTerrain.HALF else 0.0
-				out.append([Vector3(p.x, h - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.9, 1.35), rng.randi() % WorldTrees.VARIANTS, edge < 150.0])
+				out.append([Vector3(p.x, h - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.9, 1.35), rng.randi() % WorldTrees.VARIANTS, false])
 			gx += step
 		gz += step
 	return out

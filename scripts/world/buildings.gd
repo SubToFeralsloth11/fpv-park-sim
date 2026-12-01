@@ -21,7 +21,7 @@ func _bando(world: Node3D) -> void:
 	world.add_child(root)
 	var b := WorldGeo.Batch.new()
 	var wall := WorldGeo.tri("concrete_raw", 0.28, Color(0.95, 0.93, 0.9), 0.75)
-	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.85, 0.84, 0.82), 0.55)
+	var slabm := WorldGeo.tri("concrete_raw", 0.22, Color(0.62, 0.6, 0.57), 0.55)
 	var block := WorldGeo.tri("concrete_smooth", 0.4, Color(0.8, 0.78, 0.75), 0.6)
 	var x0 := -45.0
 	var x1 := -15.0
@@ -73,9 +73,9 @@ func _bando(world: Node3D) -> void:
 	for f in [1, 2, 3]:
 		WorldGeo.slab(b, inner, f * FH, 0.3, slabm, holes[f])
 	# Broken slab pieces hanging into the collapse holes + rubble below.
-	_slab_debris(b, Vector3(-28.5, FH, -29.2), slabm, block)
-	_slab_debris(b, Vector3(-20.9, FH * 2, -32.1), slabm, block)
-	_slab_debris(b, Vector3(-32.5, FH * 3, -25.2), slabm, block)
+	_slab_debris(b, holes[1][1], FH, slabm, block)
+	_slab_debris(b, holes[2][1], FH * 2, slabm, block)
+	_slab_debris(b, holes[3][1], FH * 3, slabm, block)
 	_rubble(b, Vector3(-32.6, 0, -40.6), 1.3, block)  # outside the broken back wall
 	_rubble(b, Vector3(-32.6, 0, -38.2), 1.6, block)
 	# --- Columns.
@@ -129,7 +129,7 @@ func _bando(world: Node3D) -> void:
 		WorldProps.place(root, "trashbag", WorldProps.xf(p, rng.randf() * TAU, rng.randf_range(0.8, 1.1)), "box")
 	# Concrete barriers + fence outside, a classic gap to thread.
 	for k in 5:
-		WorldProps.place(root, "concrete_road_barrier", WorldProps.xf(Vector3(-41 + k * 2.6 + (3.0 if k > 2 else 0.0), 0.0, -14.5), 0.0))
+		WorldProps.barrier(root, WorldProps.xf(Vector3(-41 + k * 2.6 + (3.0 if k > 2 else 0.0), 0.0, -14.5), PI * 0.5))
 	_chainlink(root, Vector3(-46.5, 0, -12.0), Vector3(-46.5, 0, -40.5))
 	_chainlink(root, Vector3(-13.0, 0, -42.0), Vector3(-46.5, 0, -42.0))
 	# --- Lights: dim hanging industrial lamps, one per bay group per floor.
@@ -144,7 +144,6 @@ func _bando(world: Node3D) -> void:
 			l.light_energy = 0.9
 			l.omni_range = 7.5
 			l.omni_attenuation = 1.2
-			l.shadow_enabled = lx == -27.5
 			l.light_bake_mode = Light3D.BAKE_DYNAMIC
 			root.add_child(l)
 	for f in 3:
@@ -153,40 +152,61 @@ func _bando(world: Node3D) -> void:
 		probe.size = Vector3(29.4, FH, 17.4)
 		probe.box_projection = true
 		probe.interior = true
-		probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+		probe.ambient_color = Color(0.55, 0.52, 0.48)
+		probe.ambient_color_energy = 0.5
 		probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		root.add_child(probe)
-	# Dust in the air so sun shafts through the windows read.
-	var fog := FogVolume.new()
-	fog.size = Vector3(29.4, FH * 3, 17.4)
-	fog.position = Vector3(-30, FH * 1.5, -30)
-	var fm := FogMaterial.new()
-	fm.density = 0.035
-	fm.albedo = Color(0.85, 0.8, 0.72)
-	fm.edge_fade = 0.3
-	fog.material = fm
-	root.add_child(fog)
 
 
-func _slab_debris(b: WorldGeo.Batch, at: Vector3, slabm: Material, block: Material) -> void:
-	# A cracked chunk of slab hinged down into the hole and rubble on the floor below.
-	for k in 3:
-		var basis := Basis(Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized(), deg_to_rad(rng.randf_range(20, 45))).rotated(Vector3.UP, rng.randf() * TAU)
-		b.box(at + Vector3(rng.randf_range(-1.2, 1.2), -0.6 - k * 0.3, rng.randf_range(-1.0, 1.0)), Vector3(rng.randf_range(0.8, 1.6), 0.22, rng.randf_range(0.6, 1.3)), slabm, true, basis)
-	_rubble(b, Vector3(at.x, at.y - FH, at.z), 1.4, block)
-	# Rebar stubs sticking out of the broken edge.
-	var steel := WorldGeo.flat(Color(0.3, 0.2, 0.15), 0.8, 0.6)
-	for k in 8:
-		var basis := Basis(Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized(), deg_to_rad(rng.randf_range(40, 100)))
-		b.box(at + Vector3(rng.randf_range(-1.8, 1.8), -0.3, rng.randf_range(-1.6, 1.6)), Vector3(0.025, 0.9, 0.025), steel, false, basis)
+func _slab_debris(b: WorldGeo.Batch, hole: Rect2, y_top: float, slabm: Material, block: Material) -> void:
+	# Collapsed slab: one piece hinged down from the +x edge, jagged chunks along the other
+	# edges, rebar poking out of the broken concrete, rubble heaped on the floor below.
+	var t := 0.3
+	var ang := deg_to_rad(rng.randf_range(32, 42))
+	var len := hole.size.x * 0.75
+	var hinge := Vector3(hole.end.x, y_top - t * 0.5, hole.get_center().y)
+	var basis := Basis(Vector3(0, 0, 1), ang)
+	b.box(hinge + basis * Vector3(-len * 0.5, 0, 0), Vector3(len, t, hole.size.y * 0.8), slabm, true, basis)
+	var steel := WorldGeo.flat(Color(0.28, 0.17, 0.11), 0.75, 0.5)
+	var edges := [
+		[Vector3(hole.position.x, 0, hole.position.y), Vector3(1, 0, 0), hole.size.x, Vector3(0, 0, 1)],
+		[Vector3(hole.position.x, 0, hole.end.y), Vector3(1, 0, 0), hole.size.x, Vector3(0, 0, -1)],
+		[Vector3(hole.position.x, 0, hole.position.y), Vector3(0, 0, 1), hole.size.y, Vector3(1, 0, 0)],
+	]
+	for e in edges:
+		var o: Vector3 = e[0]
+		var along: Vector3 = e[1]
+		var inward: Vector3 = e[3]
+		var d := 0.0
+		while d < e[2] - 0.2:
+			var w := rng.randf_range(0.25, 0.7)
+			var stick := rng.randf_range(0.05, 0.4)
+			var c: Vector3 = o + along * (d + w * 0.5) + inward * (stick * 0.5 - 0.05)
+			var drop := rng.randf_range(0.0, 0.08)
+			var bb := Basis(Vector3.UP, rng.randf_range(-0.25, 0.25))
+			b.box(Vector3(c.x, y_top - t * 0.5 - drop, c.z), Vector3(w, t - drop * 0.5, stick + 0.1) if along.x != 0.0 else Vector3(stick + 0.1, t - drop * 0.5, w), slabm, false, bb)
+			d += w * rng.randf_range(0.7, 1.0)
+		var r := 0.15
+		while r < e[2]:
+			var len_r := rng.randf_range(0.25, 0.8)
+			var tilt := Basis(along, deg_to_rad(rng.randf_range(5, 35)) * (1.0 if inward.x + inward.z > 0 else -1.0))
+			var dir_r: Vector3 = (tilt * inward).normalized()
+			var p0: Vector3 = o + along * r + Vector3(0, y_top - 0.08, 0)
+			var bb := Basis(dir_r.cross(Vector3.UP).normalized(), Vector3.UP, dir_r) if absf(dir_r.y) < 0.99 else Basis()
+			b.box(p0 + dir_r * len_r * 0.5, Vector3(0.022, 0.022, len_r), steel, false, Basis.looking_at(-dir_r))
+			r += rng.randf_range(0.2, 0.35)
+	_rubble(b, Vector3(hole.get_center().x, y_top - FH, hole.get_center().y), minf(hole.size.x, hole.size.y) * 0.45, slabm)
 
 
 func _rubble(b: WorldGeo.Batch, at: Vector3, radius: float, mat: Material) -> void:
-	for k in 14:
-		var s := rng.randf_range(0.15, 0.55) * radius
-		var o := Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)) * radius
-		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
-		b.box(at + o + Vector3(0, s * 0.3, 0), Vector3(s, s * 0.6, s * 0.8), mat, s > 0.3, basis)
+	for k in 26:
+		var o := Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+		var fall := 1.0 - o.length() * 0.6
+		var sz := rng.randf_range(0.12, 0.5) * radius * fall
+		var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized(), rng.randf_range(0.0, 0.35))
+		var h := sz * rng.randf_range(0.3, 0.6)
+		b.box(at + Vector3(o.x, 0, o.y) * radius + Vector3(0, h * 0.4 + 0.02, 0), Vector3(sz, h, sz * rng.randf_range(0.6, 1.2)), mat, sz > 0.35, basis)
 
 
 func _pallet(b: WorldGeo.Batch, p: Vector3, yaw: float, mat: Material) -> void:
@@ -318,29 +338,28 @@ func _pavilion(world: Node3D) -> void:
 	b.build(root, "Structure")
 	glass_b.build(root, "Glass")
 
-	# --- Furniture.
-	for p in [Vector3(20.5, 0.08, -29.5), Vector3(20.5, 0.08, -25), Vector3(31.5, 0.08, -24.5), Vector3(35.5, 0.08, -24.5), Vector3(24.0, 0.08, -33.2)]:
-		WorldProps.place(root, "WoodenTable_01", WorldProps.xf(p, rng.randf_range(-0.1, 0.1)), "box")
-		for k in 2:
-			var o := Vector3(0, 0, -0.85 if k == 0 else 0.85)
-			WorldProps.place(root, "WoodenChair_01", WorldProps.xf(p + o, (0.0 if k == 1 else PI) + rng.randf_range(-0.3, 0.3)), "box")
+	# --- Furniture: café tables with chairs, counter stools, plants; lounge upstairs.
+	for p in [Vector3(20.5, 0.08, -29.5), Vector3(20.5, 0.08, -25.5), Vector3(31.5, 0.08, -24.0), Vector3(35.8, 0.08, -24.0), Vector3(24.0, 0.08, -33.2)]:
+		WorldProps.place(root, "round_wooden_table_02", WorldProps.xf(p, rng.randf() * TAU), "box", 60.0)
+		for k in 3:
+			var a := TAU * k / 3.0 + rng.randf_range(-0.3, 0.3)
+			var o := Vector3(sin(a), 0, cos(a)) * 0.85
+			WorldProps.place(root, "GreenChair_01", WorldProps.xf(p + o, a + PI + rng.randf_range(-0.25, 0.25)), "box", 60.0)
 	for k in 4:
-		WorldProps.place(root, "bar_chair_round_01", WorldProps.xf(Vector3(32.8 + k * 1.4, 0.08, -29.7), rng.randf() * TAU), "box")
-	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(21.5, 0.08, -34.55), 0.0), "box")
-	for p in [Vector3(17, 0.08, -22), Vector3(29.6, 0.08, -22), Vector3(39, 0.08, -22), Vector3(17, 0.08, -34)]:
-		WorldProps.place(root, "potted_plant_02", WorldProps.xf(p, rng.randf() * TAU), "box")
-	# Upper lounge.
+		WorldProps.place(root, "metal_stool_02", WorldProps.xf(Vector3(32.8 + k * 1.4, 0.08, -29.8), rng.randf() * TAU), "box", 60.0)
+	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(21.5, 0.08, -34.55), 0.0), "box", 60.0)
+	for p in [Vector3(17, 0.08, -22), Vector3(29.6, 0.08, -22), Vector3(39, 0.08, -22), Vector3(17, 0.08, -34), Vector3(38.9, 0.08, -32)]:
+		WorldProps.place(root, "potted_plant_04", WorldProps.xf(p, rng.randf() * TAU, 1.3), "box", 60.0)
 	var u := fy + 0.02
-	WorldProps.place(root, "Sofa_01", WorldProps.xf(Vector3(35.5, u, -29.0), PI * 0.5), "box")
-	WorldProps.place(root, "ArmChair_01", WorldProps.xf(Vector3(32.5, u, -27.5), -PI * 0.6), "box")
-	WorldProps.place(root, "ArmChair_01", WorldProps.xf(Vector3(32.5, u, -30.0), -PI * 0.4), "box")
-	WorldProps.place(root, "CoffeeTable_01", WorldProps.xf(Vector3(34.2, u, -28.8), 0.0), "box")
-	WorldProps.place(root, "Sofa_01", WorldProps.xf(Vector3(23.5, u, -33.8), 0.0), "box")
-	WorldProps.place(root, "CoffeeTable_01", WorldProps.xf(Vector3(23.5, u, -32.5), 0.0), "box")
-	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(17.0, u, -30.0), PI * 0.5), "box")
-	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(39.4, u, -24.0), -PI * 0.5), "box")
-	for p in [Vector3(17.2, u, -22.2), Vector3(29.6, u, -22.0), Vector3(38.8, u, -33.6), Vector3(17.2, u, -34.0)]:
-		WorldProps.place(root, "potted_plant_01", WorldProps.xf(p, rng.randf() * TAU), "box")
+	WorldProps.place(root, "Sofa_01", WorldProps.xf(Vector3(35.5, u, -29.0), PI * 0.5), "box", 60.0)
+	WorldProps.place(root, "modern_arm_chair_01", WorldProps.xf(Vector3(32.4, u, -27.6), -PI * 0.6), "box", 60.0)
+	WorldProps.place(root, "mid_century_lounge_chair", WorldProps.xf(Vector3(32.4, u, -30.1), -PI * 0.4), "box", 60.0)
+	WorldProps.place(root, "modern_coffee_table_01", WorldProps.xf(Vector3(34.0, u, -28.8), 0.0), "box", 60.0)
+	WorldProps.place(root, "Sofa_01", WorldProps.xf(Vector3(23.5, u, -33.8), 0.0), "box", 60.0)
+	WorldProps.place(root, "modern_coffee_table_01", WorldProps.xf(Vector3(23.5, u, -32.4), 0.0), "box", 60.0)
+	WorldProps.place(root, "Shelf_01", WorldProps.xf(Vector3(17.0, u, -30.0), PI * 0.5), "box", 60.0)
+	for p in [Vector3(17.2, u, -22.2), Vector3(29.6, u, -22.0), Vector3(38.8, u, -33.6), Vector3(17.2, u, -34.0), Vector3(38.8, u, -22.4)]:
+		WorldProps.place(root, "potted_plant_04", WorldProps.xf(p, rng.randf() * TAU, 1.3), "box", 60.0)
 	# --- Lights.
 	for lp in [Vector3(21.5, ry - 0.45, -27.2), Vector3(26.5, ry - 0.45, -27.2), Vector3(33, fy - 0.4, -26), Vector3(37, fy - 0.4, -26), Vector3(33, ry - 0.45, -27.5), Vector3(24, ry - 0.45, -33)]:
 		WorldProps.place(root, "modern_ceiling_lamp_01", WorldProps.xf(lp), "box")
@@ -357,7 +376,10 @@ func _pavilion(world: Node3D) -> void:
 		probe.position = pr[0]
 		probe.size = pr[1]
 		probe.box_projection = true
-		probe.interior = false
+		probe.interior = true
+		probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+		probe.ambient_color = Color(0.75, 0.78, 0.82)
+		probe.ambient_color_energy = 0.7
 		probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		root.add_child(probe)
 

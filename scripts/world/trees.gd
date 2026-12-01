@@ -5,7 +5,7 @@ extends RefCounted
 
 const VARIANTS := 5
 const CELL := 50.0
-const NEAR_END := 100.0
+const NEAR_END := 45.0
 
 var bark_mat: StandardMaterial3D
 var leaf_mat: ShaderMaterial
@@ -80,8 +80,8 @@ func _generate(seed: int, far: bool) -> Array:
 	var lc := PackedColorArray()
 	var li := PackedInt32Array()
 	var rng := g.lrng
-	var size := 2.3 if far else 1.45
-	var stride := 3 if far else 1
+	var size := 2.6 if far else 1.45
+	var stride := 4 if far else 1
 	for k in range(0, g.leaf_pts.size(), stride):
 		var p: Vector3 = g.leaf_pts[k][0]
 		var bd: Vector3 = g.leaf_pts[k][1]
@@ -125,8 +125,8 @@ func _generate(seed: int, far: bool) -> Array:
 
 func _branch(g: Gen, p0: Vector3, dir: Vector3, length: float, r0: float, level: int) -> void:
 	var rng := g.rng
-	var segs: int = [9, 6, 4][level]
-	var sides: int = ([5, 4, 3] if g.far else [10, 7, 5])[level]
+	var segs: int = [7, 5, 3][level]
+	var sides: int = ([5, 3, 3] if g.far else [8, 5, 3])[level]
 	if g.far and level == 2:
 		sides = 0  # twigs vanish in the far version
 	var tip_r := r0 * (0.35 if level == 2 else 0.5)
@@ -240,12 +240,14 @@ func place(world: Node3D, positions: Array, name: String) -> void:
 				mi.visibility_range_end_margin = 4.0
 			else:
 				mi.visibility_range_begin = NEAR_END
+				mi.visibility_range_end = 420.0
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.visibility_range_begin_margin = 4.0
 			root.add_child(mi)
 	# Collision (one body, capsules per tree).
+	# Shapes are added before the body enters the tree (avoids rebuilding the compound per shape).
 	var body := StaticBody3D.new()
 	body.name = "TreeCollision"
-	root.add_child(body)
 	for t in positions:
 		var xf := Transform3D(Basis(Vector3.UP, t[1]).scaled(Vector3.ONE * t[2]), t[0])
 		var caps: Array = variants[t[3]].caps
@@ -266,3 +268,4 @@ func place(world: Node3D, positions: Array, name: String) -> void:
 			var x := y.cross(Vector3.FORWARD if absf(y.z) < 0.9 else Vector3.RIGHT).normalized()
 			cs.transform = Transform3D(Basis(x, y, x.cross(y)), (a + b) * 0.5)
 			body.add_child(cs)
+	root.add_child(body)

@@ -220,6 +220,7 @@ func build(world: Node3D) -> void:
 		mat.set_shader_parameter(n + "_nrm", WorldGeo.tex(n, "normalgl"))
 	mat.set_shader_parameter("paving_rgh", WorldGeo.tex("paving", "roughness"))
 	mat.set_shader_parameter("splat", splat_tex)
+	mat.set_shader_parameter("noise_tex", WorldGeo.noise_tex())
 	_build_mesh(root, mat)
 	_build_collision(root)
 	_build_outer(root, mat)
@@ -342,16 +343,16 @@ func _grass_clump() -> ArrayMesh:
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var idx := PackedInt32Array()
-	for b in 7:
+	for b in 6:
 		var base := Vector3(rng.randf_range(-0.14, 0.14), 0.0, rng.randf_range(-0.14, 0.14))
 		var yaw := rng.randf() * TAU
 		var side := Vector3(cos(yaw), 0, sin(yaw))
 		var fwd := Vector3(-side.z, 0, side.x)
-		var h := rng.randf_range(0.18, 0.36)
-		var w := rng.randf_range(0.022, 0.034)
+		var h := rng.randf_range(0.14, 0.3)
+		var w := rng.randf_range(0.018, 0.028)
 		var lean := rng.randf_range(0.03, 0.12)
 		var start := v.size()
-		var levels := 3
+		var levels := 2
 		for l in levels:
 			var t := float(l) / levels
 			var c := base + Vector3(0, h * t, 0) + fwd * lean * t * t
@@ -382,19 +383,27 @@ func _grass_clump() -> ArrayMesh:
 
 
 func _build_grass(root: Node3D) -> void:
-	var grid := 28
+	var grid := 22
 	var chunk := 8.0
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = _grass_clump()
 	mm.instance_count = grid * grid
 	# All identity: the shader scatters instances.
+	var buf := PackedFloat32Array()
+	buf.resize(grid * grid * 12)
+	for k in grid * grid:
+		buf[k * 12] = 1.0
+		buf[k * 12 + 5] = 1.0
+		buf[k * 12 + 10] = 1.0
+	mm.buffer = buf
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/world/grass.gdshader")
 	mat.set_shader_parameter("heightmap", height_tex)
 	mat.set_shader_parameter("splat", splat_tex)
 	mat.set_shader_parameter("grass_col", WorldGeo.tex("grass", "color"))
 	mat.set_shader_parameter("grid", grid)
+	mat.set_shader_parameter("noise_tex", WorldGeo.noise_tex())
 	mat.set_shader_parameter("chunk_size", chunk)
 	var gnode := Node3D.new()
 	gnode.name = "Grass"
@@ -420,7 +429,7 @@ func _build_grass(root: Node3D) -> void:
 				mi.material_override = mat
 				mi.position = Vector3(x, 0, z)
 				mi.custom_aabb = AABB(Vector3(-0.5, lo - 0.2, -0.5), Vector3(chunk + 1, hi - lo + 0.8, chunk + 1))
-				mi.visibility_range_end = 46.0
+				mi.visibility_range_end = 36.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 				gnode.add_child(mi)
@@ -447,11 +456,28 @@ func _build_water(root: Node3D) -> void:
 		fn.fractal_octaves = 3
 		nt.noise = fn
 		mat.set_shader_parameter(k, nt)
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(POND_R.x * 2.6, POND_R.x * 2.6)
-	pm.subdivide_width = 1
-	pm.subdivide_depth = 1
-	pm.material = mat
+	# Elliptical disc slightly larger than the shoreline (edges hide under the terrain).
+	var v := PackedVector3Array([Vector3.ZERO])
+	var idx := PackedInt32Array()
+	for k in 48:
+		var a := TAU * k / 48.0
+		var e := Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y).rotated(POND_ROT) * 1.2
+		v.append(Vector3(e.x, 0.0, e.y))
+		idx.append_array([0, 1 + k, 1 + (k + 1) % 48])
+	var nrm := PackedVector3Array()
+	var tan := PackedFloat32Array()
+	for k in v.size():
+		nrm.append(Vector3.UP)
+		tan.append_array([1.0, 0.0, 0.0, 1.0])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	arr[Mesh.ARRAY_TANGENT] = tan
+	arr[Mesh.ARRAY_INDEX] = idx
+	var pm := ArrayMesh.new()
+	pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	pm.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.name = "Pond"
 	mi.mesh = pm

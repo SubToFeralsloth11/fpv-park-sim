@@ -17,17 +17,11 @@ uniform vec3 grime_color : source_color = vec3(0.16, 0.14, 0.11);
 varying vec3 wpos;
 varying vec3 wnrm;
 
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-}
-float fbm(vec2 p) {
-	float s = 0.0, a = 0.5;
-	for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; }
-	return s;
-}
+// Value-noise lookups (baked seamless FBM texture: 8 features per tile).
+float vnoise(vec2 p) { return textureLod(noise_tex, p * 0.125, 0.0).g; }
+float fbm(vec2 p) { return textureLod(noise_tex, p * 0.125, 0.0).r; }
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;

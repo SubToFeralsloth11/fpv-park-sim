@@ -25,13 +25,33 @@ var only: PackedStringArray
 
 
 func _ready() -> void:
-	for a in OS.get_cmdline_user_args():
+	var hide: PackedStringArray
+	var args := OS.get_cmdline_user_args()
+	for a in args:
 		if a.begins_with("only="):
 			only = a.substr(5).split(",")
+		if a.begins_with("hide="):
+			hide = a.substr(5).split(",")
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	get_tree().create_timer(170.0).timeout.connect(func(): get_tree().quit(2))
 	var world: Node3D = load("res://scenes/world.tscn").instantiate()
 	add_child(world)
+	for h in hide:
+		var n := world.find_child(h, true, false)
+		if n:
+			n.visible = false
+	var env: Environment = world.get_node("WorldEnvironment").environment
+	if args.has("nossao"): env.ssao_enabled = false
+	if args.has("noglow"): env.glow_enabled = false
+	if args.has("noshadow"): world.get_node("Sun").shadow_enabled = false
+	if args.has("nofog"): env.fog_enabled = false
+	var vp := get_viewport()
+	for a in args:
+		if a.begins_with("mode="): vp.scaling_3d_mode = int(a.substr(5)) as Viewport.Scaling3DMode
+		if a.begins_with("scale="): vp.scaling_3d_scale = float(a.substr(6))
+	if args.has("notaa"): vp.use_taa = false
+	if args.has("ssao"): env.ssao_enabled = true
+	print("scaling mode=%d scale=%.2f taa=%s" % [vp.scaling_3d_mode, vp.scaling_3d_scale, vp.use_taa])
 	cam = Camera3D.new()
 	cam.fov = 100.0
 	cam.near = 0.05

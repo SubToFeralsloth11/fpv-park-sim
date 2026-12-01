@@ -14,15 +14,17 @@ static func model(id: String) -> PackedScene:
 
 
 ## Instances a model at `xf`. collide: "convex" (per mesh hull), "box" (AABB) or "" (none).
-static func place(parent: Node, id: String, xf: Transform3D, collide := "convex") -> Node3D:
+static func place(parent: Node, id: String, xf: Transform3D, collide := "convex", vis := 90.0) -> Node3D:
 	var inst: Node3D = model(id).instantiate()
 	inst.transform = xf
 	parent.add_child(inst)
+	for gi in inst.find_children("*", "GeometryInstance3D", true, false):
+		gi.visibility_range_end = vis
+		gi.visibility_range_end_margin = 3.0
 	if collide == "":
 		return inst
 	var body := StaticBody3D.new()
 	body.name = "Collision"
-	inst.add_child(body)
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m: Mesh = mi.mesh
 		var rel: Transform3D = inst.global_transform.affine_inverse() * mi.global_transform if inst.is_inside_tree() else _rel(inst, mi)
@@ -39,6 +41,7 @@ static func place(parent: Node, id: String, xf: Transform3D, collide := "convex"
 			cs.shape = _shapes[m]
 			cs.transform = rel
 		body.add_child(cs)
+	inst.add_child(body)
 	return inst
 
 
@@ -49,6 +52,95 @@ static func _rel(root: Node3D, n: Node3D) -> Transform3D:
 		xf = (cur as Node3D).transform * xf
 		cur = cur.get_parent()
 	return xf
+
+
+static var _rocks: Array = []
+static var _rock_shapes: Array = []
+static var _rock_mat: Material
+static var _barrier: ArrayMesh
+
+
+## Low-poly displaced boulder (4 shared variants) with rock PBR + convex collider.
+static func rock(parent: Node, t: Transform3D, variant: int) -> void:
+	if _rocks.is_empty():
+		_rock_mat = WorldGeo.tri("rock", 0.6, Color(0.78, 0.76, 0.72), 0.25)
+		var n := FastNoiseLite.new()
+		n.frequency = 1.3
+		for k in 4:
+			n.seed = 31 + k
+			var sm := SphereMesh.new()
+			sm.radius = 0.5
+			sm.height = 1.0
+			sm.radial_segments = 12
+			sm.rings = 7
+			var arr := sm.get_mesh_arrays()
+			var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			for i in v.size():
+				var p := v[i]
+				var d := 1.0 + n.get_noise_3dv(p * 2.0) * 0.35 + n.get_noise_3dv(p * 6.0) * 0.08
+				p *= d
+				p.y = maxf(p.y * 0.7, -0.12)
+				v[i] = p
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			for i in idx:
+				st.add_vertex(v[i])
+			st.index()
+			st.generate_normals()
+			st.set_material(_rock_mat)
+			var m := st.commit()
+			_rocks.append(m)
+			_rock_shapes.append(m.create_convex_shape(true, false))
+	var mi := MeshInstance3D.new()
+	mi.mesh = _rocks[variant % 4]
+	mi.transform = t
+	mi.visibility_range_end = 120.0
+	parent.add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = _rock_shapes[variant % 4]
+	body.add_child(cs)
+	mi.add_child(body)
+
+
+## Procedural concrete jersey barrier (2 m long) with a box collider.
+static func barrier(parent: Node, t: Transform3D) -> void:
+	if _barrier == null:
+		var prof := [Vector2(-0.3, 0), Vector2(0.3, 0), Vector2(0.3, 0.08), Vector2(0.2, 0.3), Vector2(0.08, 0.81), Vector2(-0.08, 0.81), Vector2(-0.2, 0.3), Vector2(-0.3, 0.08)]
+		var L := 1.0
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in prof.size():
+			var a: Vector2 = prof[i]
+			var b: Vector2 = prof[(i + 1) % prof.size()]
+			var a0 := Vector3(a.x, a.y, -L)
+			var b0 := Vector3(b.x, b.y, -L)
+			var a1 := Vector3(a.x, a.y, L)
+			var b1 := Vector3(b.x, b.y, L)
+			for q in [a0, b1, b0, a0, a1, b1]:
+				st.add_vertex(q)
+		for i in range(1, prof.size() - 1):
+			for q in [Vector3(prof[0].x, prof[0].y, L), Vector3(prof[i + 1].x, prof[i + 1].y, L), Vector3(prof[i].x, prof[i].y, L)]:
+				st.add_vertex(q)
+			for q in [Vector3(prof[0].x, prof[0].y, -L), Vector3(prof[i].x, prof[i].y, -L), Vector3(prof[i + 1].x, prof[i + 1].y, -L)]:
+				st.add_vertex(q)
+		st.generate_normals()
+		st.set_material(WorldGeo.tri("concrete_smooth", 0.5, Color(0.85, 0.84, 0.8), 0.5))
+		_barrier = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _barrier
+	mi.transform = t
+	mi.visibility_range_end = 150.0
+	parent.add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.5, 0.81, 2.0)
+	cs.shape = bs
+	cs.position = Vector3(0, 0.405, 0)
+	body.add_child(cs)
+	mi.add_child(body)
 
 
 static func xf(pos: Vector3, yaw := 0.0, s := 1.0) -> Transform3D:
@@ -97,7 +189,7 @@ func _path_furniture(root: Node3D) -> void:
 				next_lamp += lamp_every
 				var p := pts[k] + nrm * 2.2 * side
 				if _free(p, 1.5):
-					place(root, "street_lamp_01", xf(_ground(p.x, p.y) - Vector3(0, 0.05, 0), atan2(nrm.x, nrm.y) * side))
+					place(root, "street_lamp_01", xf(_ground(p.x, p.y) - Vector3(0, 0.05, 0), atan2(nrm.x, nrm.y) * side), "convex", 80.0)
 			if dist > next_bench:
 				next_bench += bench_every + rng.randf_range(-6, 6)
 				var p := pts[k] - nrm * 2.1 * side
@@ -105,7 +197,7 @@ func _path_furniture(root: Node3D) -> void:
 					var yaw := atan2(-nrm.x * side, -nrm.y * side)
 					place(root, "painted_wooden_bench", xf(_ground(p.x, p.y), yaw))
 					var bp := p + dir * 1.6
-					place(root, "metal_trash_can", xf(_ground(bp.x, bp.y), rng.randf() * TAU))
+					place(root, "metal_trash_can", xf(_ground(bp.x, bp.y), rng.randf() * TAU), "convex", 60.0)
 				side = -side
 
 
@@ -127,34 +219,34 @@ func _pond_rocks(root: Node3D) -> void:
 		var e := Vector2(cos(a) * WorldTerrain.POND_R.x, sin(a) * WorldTerrain.POND_R.y).rotated(WorldTerrain.POND_ROT) * rng.randf_range(0.98, 1.08) + WorldTerrain.POND_C
 		var s := rng.randf_range(0.35, 1.1)
 		var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.5, 0.8), s))
-		place(root, "boulder_01", Transform3D(b, _ground(e.x, e.y) - Vector3(0, 0.15 * s, 0)))
+		rock(root, Transform3D(b, _ground(e.x, e.y) - Vector3(0, 0.1 * s, 0)), k)
 	for k in 10:
 		var a := rng.randf() * TAU
 		var e := Vector2(cos(a) * WorldTerrain.POND_R.x, sin(a) * WorldTerrain.POND_R.y).rotated(WorldTerrain.POND_ROT) * rng.randf_range(1.08, 1.2) + WorldTerrain.POND_C
-		place(root, "fern_02", xf(_ground(e.x, e.y), rng.randf() * TAU, rng.randf_range(0.9, 1.4)), "")
+		place(root, "fern_02", xf(_ground(e.x, e.y), rng.randf() * TAU, rng.randf_range(0.9, 1.4)), "", 50.0)
 
 
 func _scatter(root: Node3D) -> void:
 	# Shrub groups, stumps, boulders across the lawns.
 	var placed := 0
 	var tries := 0
-	while placed < 46 and tries < 600:
+	while placed < 34 and tries < 600:
 		tries += 1
 		var p := Vector2(rng.randf_range(-115, 115), rng.randf_range(-115, 115))
 		if not _free(p, 3.0) or p.distance_to(Vector2(0, 40)) < 18 or Rect2(18, 10, 28, 24).has_point(p):
 			continue
 		var r := rng.randf()
 		var g := _ground(p.x, p.y)
-		if r < 0.55:
-			var n := rng.randi_range(2, 4)
+		if r < 0.45:
+			var n := rng.randi_range(1, 3)
 			for k in n:
 				var o := Vector2(rng.randf_range(-1.8, 1.8), rng.randf_range(-1.8, 1.8))
-				place(root, "shrub_03", xf(_ground(p.x + o.x, p.y + o.y), rng.randf() * TAU, rng.randf_range(0.8, 1.3)), "box")
+				place(root, "shrub_03", xf(_ground(p.x + o.x, p.y + o.y), rng.randf() * TAU, rng.randf_range(0.8, 1.3)), "box", 60.0)
 		elif r < 0.75:
-			place(root, "tree_stump_01", xf(g - Vector3(0, 0.05, 0), rng.randf() * TAU, rng.randf_range(0.9, 1.3)))
+			place(root, "tree_stump_01", xf(g - Vector3(0, 0.05, 0), rng.randf() * TAU, rng.randf_range(0.9, 1.3)), "convex", 50.0)
 		elif r < 0.9:
 			var s := rng.randf_range(0.6, 1.6)
-			place(root, "boulder_01", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), g - Vector3(0, 0.2 * s, 0)))
+			rock(root, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.8, s) * 1.4), g - Vector3(0, 0.1 * s, 0)), placed)
 		else:
 			place(root, "outdoor_table_chair_set_01", xf(g, rng.randf() * TAU))
 		placed += 1
@@ -166,7 +258,26 @@ func _scatter(root: Node3D) -> void:
 	for k in 4:
 		var p := Vector2(-11 + k * 7.3, -9.5)
 		place(root, "planter_box_01", xf(_ground(p.x, p.y), 0.0))
-	place(root, "fire_hydrant", xf(_ground(9, -6), 0.4))
+	place(root, "fire_hydrant", xf(_ground(9, -6), 0.4), "box", 40.0)
+	# Flower beds and shrub borders near the plaza, pavilion and pond.
+	for bed in [Vector2(-8, -2), Vector2(9, -2), Vector2(12, -38), Vector2(44, -24), Vector2(-24, 8), Vector2(6, 26)]:
+		for k in 9:
+			var o := Vector2(rng.randf_range(-2.2, 2.2), rng.randf_range(-1.2, 1.2))
+			var q: Vector2 = bed + o
+			place(root, "flower_empodium", xf(_ground(q.x, q.y), rng.randf() * TAU, rng.randf_range(0.9, 1.4)), "", 45.0)
+		for k in 3:
+			var q: Vector2 = bed + Vector2(rng.randf_range(-3.5, 3.5), (-2.0 if rng.randf() < 0.5 else 2.0))
+			place(root, "shrub_03", xf(_ground(q.x, q.y), rng.randf() * TAU, rng.randf_range(0.8, 1.1)), "box", 60.0)
+	for sb in [Vector2(14, -37.5), Vector2(20, -38), Vector2(36, -38), Vector2(42, -33), Vector2(42, -22), Vector2(-49, -18), Vector2(-12, -26)]:
+		place(root, "shrub_03", xf(_ground(sb.x, sb.y), rng.randf() * TAU, rng.randf_range(0.9, 1.25)), "box", 60.0)
+	# Benches looking over the pond.
+	for k in 3:
+		var a := deg_to_rad(-40.0 + k * 35.0)
+		var e := Vector2(cos(a) * WorldTerrain.POND_R.x, sin(a) * WorldTerrain.POND_R.y).rotated(WorldTerrain.POND_ROT) * 1.33 + WorldTerrain.POND_C
+		var to := (WorldTerrain.POND_C - e).normalized()
+		place(root, "painted_wooden_bench", xf(_ground(e.x, e.y), atan2(to.x, to.y)), "convex", 90.0)
+		var bn := e + Vector2(-to.y, to.x) * 1.5
+		place(root, "metal_trash_can", xf(_ground(bn.x, bn.y), rng.randf() * TAU), "convex", 60.0)
 
 
 func _skate_pad(root: Node3D) -> void:
@@ -184,7 +295,7 @@ func _skate_pad(root: Node3D) -> void:
 	b.box(c + Vector3(6.5, 0.6, 0), Vector3(1.5, 1.2, 1.5), conc)
 	b.build(root, "SkatePad")
 	for k in 4:
-		place(root, "concrete_road_barrier", xf(c + Vector3(-2.5 + (k % 2) * 5.0, 0.05, -1.5 + (k / 2) * 3.0), PI * 0.5))
+		barrier(root, xf(c + Vector3(-2.5 + (k % 2) * 5.0, 0.05, -1.5 + (k / 2) * 3.0), PI * 0.5))
 
 
 func _city(world: Node3D) -> void:
