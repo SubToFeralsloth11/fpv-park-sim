@@ -7,7 +7,7 @@ var terrain: WorldTerrain
 var rng := RandomNumberGenerator.new()
 
 
-func build(world: Node3D, t: WorldTerrain, tree_spots: Array) -> void:
+func build(world: Node3D, t: WorldTerrain) -> void:
 	terrain = t
 	rng.seed = 77
 	var root := Node3D.new()
