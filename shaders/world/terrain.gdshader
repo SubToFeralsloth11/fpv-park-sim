@@ -3,14 +3,14 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D grass_col : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_col : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D gravel_col : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D gravel_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D paving_col : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D paving_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D paving_rgh : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt_col : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D gravel_col : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D gravel_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D paving_col : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D paving_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D paving_rgh : hint_default_white, filter_linear_mipmap, repeat_enable;
 // R = gravel path, G = paving, B = bare dirt / mud
 uniform sampler2D splat : filter_linear, repeat_disable;
 uniform vec2 splat_origin = vec2(-160.0);
@@ -34,14 +34,14 @@ void fragment() {
 	vec2 p = wpos.xz;
 	vec4 m = texture(splat, (p - splat_origin) / splat_size);
 	float n1 = fbm(p * 0.08);
-	float n2 = fbm(p * 0.9);
+	float n2 = vnoise(p * 0.9);
 
 	// Grass: two scales + rotation to hide tiling.
 	vec2 g1 = p * 0.32, g2 = rot(1.1) * p * 0.11;
 	vec3 gc = mix(texture(grass_col, g1).rgb, texture(grass_col, g2).rgb, smoothstep(0.3, 0.7, n1));
 	gc *= grass_tint * mix(0.78, 1.12, fbm(p * 0.025 + 3.0));
 	gc = mix(gc, gc * vec3(1.08, 1.0, 0.7), smoothstep(0.55, 0.8, fbm(p * 0.05 + 9.0)) * 0.6); // dry patches
-	vec3 gn = mix(texture(grass_nrm, g1).rgb, texture(grass_nrm, g2).rgb, 0.5);
+	vec3 gn = texture(grass_nrm, g1).rgb;
 
 	// Natural bare patches + worn edge around masked dirt.
 	float dirt = clamp(m.b + smoothstep(0.66, 0.8, n1 + n2 * 0.15) * 0.8, 0.0, 1.0);

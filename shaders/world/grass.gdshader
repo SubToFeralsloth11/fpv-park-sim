@@ -10,8 +10,8 @@ uniform vec2 map_origin = vec2(-160.0);
 uniform float map_size = 320.0;
 uniform float chunk_size = 8.0;
 uniform int grid = 28;
-uniform float fade_start = 22.0;
-uniform float fade_end = 33.0;
+uniform float fade_start = 19.0;
+uniform float fade_end = 29.0;
 uniform vec3 grass_tint : source_color = vec3(0.86, 0.92, 0.78);
 
 varying vec3 base_col;
@@ -56,7 +56,8 @@ void vertex() {
 	vec3 gc = textureLod(grass_col, world * 0.32, 4.0).rgb;
 	gc *= grass_tint * mix(0.78, 1.12, vnoise(world * 0.025 + 3.0));
 	gc = mix(gc, gc * vec3(1.08, 1.0, 0.7), smoothstep(0.55, 0.8, vnoise(world * 0.05 + 9.0)) * 0.6);
-	base_col = gc * mix(0.85, 1.15, hash(seed + 11.0));
+	float hv = hash(seed + 11.0);
+	base_col = gc * mix(0.8, 1.18, hv) * mix(vec3(1.0), vec3(1.12, 1.04, 0.72), step(0.82, hv) * 0.7);
 	// Soft, upward normals so the lawn shades like a continuous surface.
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.75));
 }

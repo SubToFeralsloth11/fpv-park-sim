@@ -37,7 +37,7 @@ func _tree_spots() -> Array:
 		out.append([Vector3(p.x, terrain.height_at(p.x, p.y) - 0.1, p.y), rng.randf() * TAU, rng.randf_range(0.85, 1.2), rng.randi() % WorldTrees.VARIANTS, true])
 	# Dense tree belt round the park edge so there is no visible boundary.
 	var y := 128.0
-	var step := 8.5
+	var step := 10.0
 	var gz := -175.0
 	while gz < 175.0:
 		var gx := -175.0

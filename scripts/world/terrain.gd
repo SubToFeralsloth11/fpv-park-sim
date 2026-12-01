@@ -275,6 +275,8 @@ func _build_mesh(root: Node3D, mat: Material) -> void:
 			mi.name = "Tile_%d_%d" % [ti, tj]
 			mi.mesh = m
 			mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			# Gentle hills: self-shadowing is invisible but costs 4 shadow-split passes.
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(mi)
 
 
@@ -343,13 +345,13 @@ func _grass_clump() -> ArrayMesh:
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var idx := PackedInt32Array()
-	for b in 6:
-		var base := Vector3(rng.randf_range(-0.14, 0.14), 0.0, rng.randf_range(-0.14, 0.14))
+	for b in 7:
+		var base := Vector3(rng.randf_range(-0.16, 0.16), 0.0, rng.randf_range(-0.16, 0.16))
 		var yaw := rng.randf() * TAU
 		var side := Vector3(cos(yaw), 0, sin(yaw))
 		var fwd := Vector3(-side.z, 0, side.x)
-		var h := rng.randf_range(0.14, 0.3)
-		var w := rng.randf_range(0.018, 0.028)
+		var h := rng.randf_range(0.09, 0.22)
+		var w := rng.randf_range(0.011, 0.018)
 		var lean := rng.randf_range(0.03, 0.12)
 		var start := v.size()
 		var levels := 2
@@ -383,7 +385,7 @@ func _grass_clump() -> ArrayMesh:
 
 
 func _build_grass(root: Node3D) -> void:
-	var grid := 22
+	var grid := 26
 	var chunk := 8.0
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -429,7 +431,7 @@ func _build_grass(root: Node3D) -> void:
 				mi.material_override = mat
 				mi.position = Vector3(x, 0, z)
 				mi.custom_aabb = AABB(Vector3(-0.5, lo - 0.2, -0.5), Vector3(chunk + 1, hi - lo + 0.8, chunk + 1))
-				mi.visibility_range_end = 36.0
+				mi.visibility_range_end = 31.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 				gnode.add_child(mi)
@@ -442,28 +444,35 @@ func _build_water(root: Node3D) -> void:
 	mat.shader = preload("res://shaders/world/water.gdshader")
 	mat.set_shader_parameter("heightmap", height_tex)
 	mat.set_shader_parameter("water_level", WATER_LEVEL)
-	for k in ["wave_a", "wave_b"]:
-		var nt := NoiseTexture2D.new()
-		nt.width = 512
-		nt.height = 512
-		nt.seamless = true
-		nt.as_normal_map = true
-		nt.bump_strength = 4.0 if k == "wave_a" else 2.0
-		var fn := FastNoiseLite.new()
-		fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-		fn.frequency = 0.02 if k == "wave_a" else 0.045
-		fn.seed = 5 if k == "wave_a" else 9
-		fn.fractal_octaves = 3
-		nt.noise = fn
-		mat.set_shader_parameter(k, nt)
+	# One baked, mipmapped wave normal map (sampled twice at different scales/directions).
+	var fn := FastNoiseLite.new()
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.frequency = 0.03
+	fn.fractal_octaves = 3
+	fn.seed = 5
+	var himg := fn.get_seamless_image(256, 256, false, false, 0.1)
+	himg.convert(Image.FORMAT_RGBA8)
+	himg.bump_map_to_normal_map(3.0)
+	himg.generate_mipmaps()
+	mat.set_shader_parameter("wave_a", ImageTexture.create_from_image(himg))
 	# Elliptical disc slightly larger than the shoreline (edges hide under the terrain).
 	var v := PackedVector3Array([Vector3.ZERO])
 	var idx := PackedInt32Array()
-	for k in 48:
-		var a := TAU * k / 48.0
-		var e := Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y).rotated(POND_ROT) * 1.2
-		v.append(Vector3(e.x, 0.0, e.y))
-		idx.append_array([0, 1 + k, 1 + (k + 1) % 48])
+	var rings := 10
+	var segs := 48
+	for r in range(1, rings + 1):
+		for k in segs:
+			var a := TAU * k / segs
+			var e := Vector2(cos(a) * POND_R.x, sin(a) * POND_R.y).rotated(POND_ROT) * 1.2 * r / rings
+			v.append(Vector3(e.x, 0.0, e.y))
+	for k in segs:
+		idx.append_array([0, 1 + k, 1 + (k + 1) % segs])
+	for r in range(rings - 1):
+		var a0 := 1 + r * segs
+		var b0 := a0 + segs
+		for k in segs:
+			var k1 := (k + 1) % segs
+			idx.append_array([a0 + k, b0 + k, b0 + k1, a0 + k, b0 + k1, a0 + k1])
 	var nrm := PackedVector3Array()
 	var tan := PackedFloat32Array()
 	for k in v.size():

@@ -2,7 +2,7 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform sampler2D leaf_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D leaf_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec3 tint : source_color = vec3(0.62, 0.72, 0.5);
 uniform float wind_strength = 1.0;
 
@@ -31,7 +31,6 @@ void fragment() {
 	ALBEDO = c.rgb * tint * vshade;
 	ALPHA = c.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.45;
-	ALPHA_ANTIALIASING_EDGE = 0.45;
 	ROUGHNESS = 0.6;
 	SPECULAR = 0.4;
 	BACKLIGHT = vec3(0.45, 0.55, 0.2) * vshade;

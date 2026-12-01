@@ -21,6 +21,8 @@ static func place(parent: Node, id: String, xf: Transform3D, collide := "convex"
 	for gi in inst.find_children("*", "GeometryInstance3D", true, false):
 		gi.visibility_range_end = vis
 		gi.visibility_range_end_margin = 3.0
+		if vis <= 60.0:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if collide == "":
 		return inst
 	var body := StaticBody3D.new()

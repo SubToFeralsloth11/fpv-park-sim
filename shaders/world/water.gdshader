@@ -8,23 +8,23 @@ uniform vec2 map_origin = vec2(-160.0);
 uniform float map_size = 320.0;
 uniform float water_level = -0.35;
 uniform sampler2D wave_a : hint_normal, repeat_enable, filter_linear_mipmap;
-uniform sampler2D wave_b : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform vec3 deep_color : source_color = vec3(0.015, 0.035, 0.03);
 uniform vec3 shallow_color : source_color = vec3(0.13, 0.12, 0.07);
 
 varying vec3 wpos;
+varying float depth;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Depth from the terrain heightmap, per vertex (the disc is finely tessellated).
+	depth = max(water_level - textureLod(heightmap, (wpos.xz - map_origin) / map_size, 0.0).r, 0.0);
 }
 
 void fragment() {
 	vec2 p = wpos.xz;
-	float ground = texture(heightmap, (p - map_origin) / map_size).r;
-	float depth = max(water_level - ground, 0.0);
 	vec2 t = vec2(TIME);
 	vec3 na = texture(wave_a, p * 0.09 + t * vec2(0.012, 0.007)).rgb;
-	vec3 nb = texture(wave_b, p * 0.23 - t * vec2(0.009, 0.015)).rgb;
+	vec3 nb = texture(wave_a, p * 0.23 - t * vec2(0.009, 0.015)).rgb;
 	NORMAL_MAP = normalize(mix(na, nb, 0.5));
 	NORMAL_MAP_DEPTH = 0.35;
 	float murk = 1.0 - exp(-depth * 2.5);

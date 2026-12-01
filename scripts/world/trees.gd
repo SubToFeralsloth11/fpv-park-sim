@@ -80,7 +80,7 @@ func _generate(seed: int, far: bool) -> Array:
 	var lc := PackedColorArray()
 	var li := PackedInt32Array()
 	var rng := g.lrng
-	var size := 2.6 if far else 1.45
+	var size := 2.6 if far else 1.75
 	var stride := 4 if far else 1
 	for k in range(0, g.leaf_pts.size(), stride):
 		var p: Vector3 = g.leaf_pts[k][0]
@@ -201,7 +201,7 @@ func _branch(g: Gen, p0: Vector3, dir: Vector3, length: float, r0: float, level:
 	# Leaves along outer branches.
 	if level >= 1:
 		var lstart := 0.35 if level == 2 else 0.6
-		var n: int = 10 if level == 2 else 4
+		var n: int = 6 if level == 2 else 3
 		for k in n:
 			var t := lerpf(lstart, 1.0, (k + 0.5) / n)
 			var fi := t * segs
