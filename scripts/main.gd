@@ -46,6 +46,7 @@ const GRAPHICS := [
 const TARGET_FPS := 60
 const MIN_RENDER_SCALE := 0.5
 const LATE_FRAME := 1.15 / TARGET_FPS  # s; a frame this long missed its slot
+const HITCH := 0.1  # s
 
 var graphics := 0
 var dynamic_resolution := true
@@ -319,7 +320,7 @@ func apply_graphics(index: int, keep_scale := false) -> void:
 
 ## Keeps the locked 60 fps by steering the 3D render scale from frame timing
 ## (Metal gives no GPU timestamps here): drop resolution as soon as frames run
-## late, creep back up after four clean seconds, and remember a scale that was
+## late, creep back up after 2.5 clean seconds, and remember a scale that was
 ## too expensive for a while so it doesn't oscillate. Changes are coarse and
 ## rate-limited because each one reallocates the render buffers.
 func _update_dynamic_resolution(delta: float) -> void:
@@ -329,6 +330,10 @@ func _update_dynamic_resolution(delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var frame_time := (now - _last_frame_usec) / 1e6 if _last_frame_usec > 0 else delta
 	_last_frame_usec = now
+	# A single very long frame is a one-off hitch (loading, reset, window drag),
+	# not GPU load; resolution wouldn't fix it, so it doesn't count.
+	if frame_time > HITCH:
+		return
 	_window_frames += 1
 	if frame_time > LATE_FRAME:
 		_late_frames += 1
@@ -363,7 +368,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 	elif late_share == 0.0:
 		_stable_time += 0.5
 		var limit := max_scale if _ceiling_timer <= 0.0 else minf(max_scale, _ceiling - 0.05)
-		if _stable_time >= 4.0 and render_scale < limit - 0.001:
+		if _stable_time >= 2.5 and render_scale < limit - 0.001:
 			_stable_time = 0.0
 			_set_render_scale(minf(render_scale + 0.05, limit))
 	else:
