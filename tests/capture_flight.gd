@@ -12,6 +12,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
+	main.pause_on_focus_loss = false
 	get_root().add_child(main)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://screenshots"))
 	await _frames(90)

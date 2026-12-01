@@ -25,6 +25,7 @@ func _run() -> void:
 		if arg.begins_with("presets="):
 			presets = Array(arg.trim_prefix("presets=").split(",")).map(func(x: String) -> int: return int(x))
 	main = load("res://scenes/main.tscn").instantiate()
+	main.pause_on_focus_loss = false
 	get_root().add_child(main)
 	await _frames(30)
 	if main.osd.help_visible():

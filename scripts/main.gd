@@ -1,6 +1,7 @@
 extends Node
 ## Builds the session: world, quad on its pad, cameras, lens post-process, OSD,
-## and keyboard bindings.
+## pause menu with saved settings, gameplay (tricks, gaps, race), ambience,
+## video-link simulation, dynamic resolution and keyboard bindings.
 
 const WORLD_SCENE := "res://scenes/world.tscn"
 const DRONE_SCENE := preload("res://scenes/drone.tscn")
@@ -15,6 +16,16 @@ const WARMUP_VIEWS := [
 	[Vector3(24, 1.8, -24.5), Vector3(24.5, 8, -30.5)], [Vector3(20, 6.1, -33.8), Vector3(36, 5.5, -22.5)],
 	[Vector3(95, 3.5, 20), Vector3(140, 6, -5)],
 ]
+const TIPS := [
+	"Tap a key for a small correction, hold it for full stick.",
+	"Chop the throttle (Q) before a flip, catch it with throttle on the way out.",
+	"Lost? The arrow at the top of the OSD points home.",
+	"Upside down in the grass? E arms turtle mode, then push a stick.",
+	"Flying behind the concrete building weakens the video link.",
+	"N turns on the race course. Beat your best lap.",
+	"ANGLE mode (F) self-levels while you learn.",
+	"ESC opens the menu: rates, camera tilt, FOV, wind, video mode and more.",
+]
 
 const BINDINGS := {
 	"throttle_up": [KEY_W], "throttle_down": [KEY_S],
@@ -26,6 +37,8 @@ const BINDINGS := {
 	"uptilt": [KEY_T], "help": [KEY_H, KEY_F1], "rates": [KEY_G],
 	"stick_slower": [KEY_BRACKETLEFT], "stick_faster": [KEY_BRACKETRIGHT],
 	"pause": [KEY_ESCAPE], "graphics": [KEY_V],
+	"spawn": [KEY_P], "recover": [KEY_B], "race": [KEY_N],
+	"fullscreen": [KEY_F11], "screenshot": [KEY_F12],
 }
 ## Render presets, cycled with V: screen-space/GI effects of the world's
 ## Environment, sun shadow cost, mesh LOD aggressiveness, and the highest 3D
@@ -47,9 +60,17 @@ const TARGET_FPS := 60
 const MIN_RENDER_SCALE := 0.5
 const LATE_FRAME := 1.15 / TARGET_FPS  # s; a frame this long missed its slot
 const HITCH := 0.1  # s
+## Video link: clean to this range, gone by RANGE_LOST; each solid obstacle
+## between pilot and quad multiplies quality by OBSTACLE_LOSS.
+const LINK_RANGE := Vector2(250.0, 750.0)
+const OBSTACLE_LOSS := 0.55
+const FOVS := [90.0, 100.0, 110.0, 120.0]
 
 var graphics := 0
 var dynamic_resolution := true
+## Opens the menu when the window loses focus (keys released elsewhere never
+## arrive). Scripted captures turn it off.
+var pause_on_focus_loss := true
 var render_scale := 1.0
 var _scale_cooldown := 0.0
 var _window_time := 0.0
@@ -62,6 +83,7 @@ var _last_frame_usec := 0
 var _warming := true
 var _floor_late := 0.0  # seconds late while already at MIN_RENDER_SCALE
 
+var settings := GameSettings.new()
 var world: Node3D
 var drone: Drone
 var chase_camera: Camera3D
@@ -73,8 +95,21 @@ var view: SubViewport
 var view_camera: Camera3D
 var lens: TextureRect
 var osd: OSD
+var overlay: OSDOverlay
+var menu: PauseMenu
+var tricks := TrickDetector.new()
+var gaps: GapTracker
+var race: RaceCourse
+var ambience: Ambience
 var camera_mode := 0
 var pilot_position := Vector3(0, 1.7, 4)
+var spawn_points: Array[Dictionary] = []  # {name, transform}
+var spawn_index := 0
+var link_quality := 1.0
+var _link_target := 1.0
+var _link_tick := 0.0
+var _flash := 0.0
+var _chase_velocity := Vector3.ZERO
 
 
 static func register_bindings() -> void:
@@ -91,21 +126,9 @@ static func register_bindings() -> void:
 func _ready() -> void:
 	register_bindings()
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	# The park is generated on load; show something while it builds.
-	var loading := CanvasLayer.new()
-	loading.layer = 10
-	var label := Label.new()
-	label.text = "Building the park..."
-	label.add_theme_font_size_override("font_size", 28)
-	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	label.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.06, 0.07)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	loading.add_child(bg)
-	loading.add_child(label)
-	add_child(loading)
+	get_tree().auto_accept_quit = false
+	settings.load_file()
+	var loading := _loading_screen()
 	await get_tree().process_frame
 	await get_tree().process_frame
 
@@ -115,17 +138,19 @@ func _ready() -> void:
 	add_child(world)
 	print("World built in %d ms" % (Time.get_ticks_msec() - started))
 
-	var spawn := Transform3D(Basis.IDENTITY, Vector3(0, 0.05, 0))
-	var spawn_node := get_tree().get_first_node_in_group("drone_spawn") as Node3D
-	if spawn_node:
-		spawn = spawn_node.global_transform
+	_collect_spawn_points()
 	var pilot_node := get_tree().get_first_node_in_group("pilot_position") as Node3D
-	pilot_position = pilot_node.global_position if pilot_node else spawn * Vector3(0, 1.7, 4)
+	pilot_position = pilot_node.global_position if pilot_node else spawn_points[0].transform * Vector3(0, 1.7, 4)
 
 	drone = DRONE_SCENE.instantiate()
 	drone.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(drone)
-	drone.set_spawn(spawn)
+	drone.set_spawn(spawn_points[0].transform)
+	drone.flight_ended.connect(func(stats: Dictionary) -> void: osd.show_stats(stats, tricks.counts.duplicate()))
+	drone.arm_changed.connect(func(on: bool) -> void:
+		if on:
+			tricks.reset())
+	drone.crashed.connect(func(_s: float) -> void: _flash = 1.0)
 
 	chase_camera = Camera3D.new()
 	chase_camera.fov = 75.0
@@ -140,6 +165,79 @@ func _ready() -> void:
 	add_child(los_camera)
 	los_camera.global_position = pilot_position
 
+	_make_view()
+
+	var ui_layer := CanvasLayer.new()
+	ui_layer.layer = 5
+	add_child(ui_layer)
+	overlay = OSDOverlay.new()
+	overlay.drone = drone
+	ui_layer.add_child(overlay)
+	osd = OSD.new()
+	osd.drone = drone
+	ui_layer.add_child(osd)
+	var menu_layer := CanvasLayer.new()
+	menu_layer.layer = 8
+	add_child(menu_layer)
+	menu = PauseMenu.new()
+	menu_layer.add_child(menu)
+	menu.closed.connect(_close_menu)
+	_build_menu()
+
+	gaps = GapTracker.new()
+	add_child(gaps)
+	gaps.setup(drone, settings.gaps_found)
+	gaps.gap_flown.connect(_on_gap)
+	race = RaceCourse.new()
+	add_child(race)
+	race.setup(drone, settings.best_lap)
+	race.lap_finished.connect(_on_lap)
+	tricks.trick.connect(func(trick_name: String) -> void: osd.callout(trick_name))
+	ambience = Ambience.new()
+	add_child(ambience)
+
+	_apply_settings()
+	_set_camera(0)
+	_place_chase_camera(1.0)
+	# Render every area once behind the loading screen so shaders and pipelines
+	# compile now instead of stuttering the first time you fly somewhere.
+	for v: Array in WARMUP_VIEWS:
+		view_camera.global_transform = Transform3D(Basis.IDENTITY, v[0]).looking_at(v[1], Vector3.UP)
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_warming = false
+	loading.queue_free()
+
+
+func _loading_screen() -> CanvasLayer:
+	var loading := CanvasLayer.new()
+	loading.layer = 10
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.06, 0.07)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading.add_child(bg)
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	box.add_theme_constant_override("separation", 18)
+	loading.add_child(box)
+	var title := Label.new()
+	title.text = "Building the park..."
+	title.add_theme_font_size_override("font_size", 30)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var tip := Label.new()
+	tip.text = "TIP: " + TIPS.pick_random()
+	tip.add_theme_font_size_override("font_size", 17)
+	tip.modulate = Color(1, 1, 1, 0.65)
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(tip)
+	add_child(loading)
+	return loading
+
+
+func _make_view() -> void:
 	var root := get_viewport()
 	view = SubViewport.new()
 	view.size = Vector2i(root.get_visible_rect().size)
@@ -175,28 +273,21 @@ func _ready() -> void:
 	lens.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = LENS_SHADER
-	mat.set_shader_parameter("src_vfov_deg", drone.fpv_camera.fov)
 	lens.material = mat
 	lens_layer.add_child(lens)
 
-	var ui_layer := CanvasLayer.new()
-	ui_layer.layer = 5
-	add_child(ui_layer)
-	osd = OSD.new()
-	osd.drone = drone
-	ui_layer.add_child(osd)
 
-	_set_camera(0)
-	_place_chase_camera(1.0)
-	apply_graphics(graphics)
-	# Render every area once behind the loading screen so shaders and pipelines
-	# compile now instead of stuttering the first time you fly somewhere.
-	for v: Array in WARMUP_VIEWS:
-		view_camera.global_transform = Transform3D(Basis.IDENTITY, v[0]).looking_at(v[1], Vector3.UP)
-		await get_tree().process_frame
-		await get_tree().process_frame
-	_warming = false
-	loading.queue_free()
+func _collect_spawn_points() -> void:
+	var pad := Transform3D(Basis.IDENTITY, Vector3(0, 0.05, 0))
+	var spawn_node := get_tree().get_first_node_in_group("drone_spawn") as Node3D
+	if spawn_node:
+		pad = spawn_node.global_transform
+	spawn_points = [{"name": "Launch pad", "transform": pad}]
+	for m: Node3D in get_tree().get_nodes_in_group("spawn_point"):
+		var spawn_name := str(m.get_meta("spawn_name", m.name))
+		if spawn_name == "Launch pad" or m == spawn_node:
+			continue
+		spawn_points.append({"name": spawn_name, "transform": m.global_transform})
 
 
 func _load_world() -> Node3D:
@@ -236,45 +327,160 @@ func _fallback_world() -> Node3D:
 	mesh.material_override = gm
 	ground.add_child(mesh)
 	root.add_child(ground)
-	for i in 12:
-		var wall := StaticBody3D.new()
-		var ws := CollisionShape3D.new()
-		var wb := BoxShape3D.new()
-		wb.size = Vector3(2, 6, 2)
-		ws.shape = wb
-		wall.add_child(ws)
-		var wm := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = wb.size
-		wm.mesh = bm
-		wall.add_child(wm)
-		wall.position = Vector3(sin(i * 0.52) * 30.0, 3, -cos(i * 0.52) * 30.0 - 10.0)
-		root.add_child(wall)
 	return root
 
 
+# --- Settings -----------------------------------------------------------------
+
+func _apply_settings() -> void:
+	var s := settings
+	drone.model.mode = s.get_value("flight_mode")
+	drone.model.apply_rate_preset(s.get_value("rate_preset"))
+	drone.model.airmode = s.get_value("airmode")
+	drone.sticks.ramp_time = s.get_value("stick_ramp")
+	drone.set_uptilt_index(s.get_value("uptilt"))
+	drone.set_fov(s.get_value("fov"))
+	drone.set_wind_level(s.get_value("wind"))
+	drone.prop_damage_enabled = s.get_value("prop_damage")
+	overlay.show_sticks = s.get_value("stick_overlay")
+	ambience.volume = s.get_value("ambience")
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(s.get_value("volume"), 0.001)))
+	var mat := lens.material as ShaderMaterial
+	mat.set_shader_parameter("src_vfov_deg", drone.fpv_camera.fov)
+	mat.set_shader_parameter("analog", float(s.get_value("video")))
+	apply_graphics(clampi(s.get_value("graphics"), 0, GRAPHICS.size() - 1))
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if s.get_value("fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED)
+	if camera_mode == 0:
+		_set_camera(0)
+
+
+## Copies the live state (changed by hotkeys or the menu) back and saves it.
+func _save_settings() -> void:
+	var s := settings
+	s.set_value("flight_mode", int(drone.model.mode))
+	s.set_value("rate_preset", drone.model.rate_preset)
+	s.set_value("airmode", drone.model.airmode)
+	s.set_value("stick_ramp", drone.sticks.ramp_time)
+	s.set_value("uptilt", drone.uptilt_index)
+	s.set_value("fov", drone.fpv_camera.fov)
+	s.set_value("wind", drone.wind_level)
+	s.set_value("prop_damage", drone.prop_damage_enabled)
+	s.set_value("stick_overlay", overlay.show_sticks)
+	s.set_value("graphics", graphics)
+	s.best_lap = race.best_lap
+	s.gaps_found = gaps.found_names()
+	s.save_file()
+
+
+func _build_menu() -> void:
+	var s := settings
+	menu.add_action("Resume", func() -> void: menu.close())
+	menu.add_option("Flight mode", func() -> String: return "ACRO" if drone.model.mode == FlightModel.Mode.ACRO else "ANGLE",
+		func(_d: int) -> void: _toggle_flight_mode())
+	menu.add_option("Airmode", func() -> String: return _on_off(drone.model.airmode),
+		func(_d: int) -> void: drone.model.airmode = not drone.model.airmode)
+	menu.add_option("Rates", func() -> String: return drone.model.rate_preset_name(),
+		func(d: int) -> void: drone.model.apply_rate_preset(drone.model.rate_preset + d))
+	menu.add_option("Stick speed", func() -> String: return "%.2f s to full" % drone.sticks.ramp_time,
+		func(d: int) -> void: drone.sticks.ramp_time = clampf(drone.sticks.ramp_time + d * 0.04, 0.08, 0.6))
+	menu.add_option("Camera uptilt", func() -> String: return "%d°" % int(drone.uptilt_deg()),
+		func(d: int) -> void: drone.set_uptilt_index(drone.uptilt_index + d))
+	menu.add_option("Camera FOV", func() -> String: return "%d°" % int(drone.fpv_camera.fov),
+		func(d: int) -> void:
+			var i := FOVS.find(drone.fpv_camera.fov)
+			drone.set_fov(FOVS[posmod((i if i >= 0 else 1) + d, FOVS.size())])
+			(lens.material as ShaderMaterial).set_shader_parameter("src_vfov_deg", drone.fpv_camera.fov))
+	menu.add_option("Video link", func() -> String: return "ANALOG" if s.get_value("video") == 1 else "HD DIGITAL",
+		func(_d: int) -> void:
+			s.set_value("video", 1 - int(s.get_value("video")))
+			(lens.material as ShaderMaterial).set_shader_parameter("analog", float(s.get_value("video"))))
+	menu.add_option("Fisheye", func() -> String: return "%d%%" % int(round(s.get_value("lens") * 100.0)),
+		func(d: int) -> void:
+			s.set_value("lens", clampf(snappedf(s.get_value("lens") + d * 0.1, 0.1), 0.0, 1.0))
+			_set_camera(camera_mode))
+	menu.add_option("Wind", func() -> String: return Drone.WIND_LEVELS[drone.wind_level].name,
+		func(d: int) -> void: drone.set_wind_level(drone.wind_level + d))
+	menu.add_option("Prop damage", func() -> String: return _on_off(drone.prop_damage_enabled),
+		func(_d: int) -> void: drone.prop_damage_enabled = not drone.prop_damage_enabled)
+	menu.add_option("Stick overlay", func() -> String: return _on_off(overlay.show_sticks),
+		func(_d: int) -> void: overlay.show_sticks = not overlay.show_sticks)
+	menu.add_option("Graphics", func() -> String: return GRAPHICS[graphics].name,
+		func(d: int) -> void: apply_graphics(posmod(graphics + d, GRAPHICS.size())))
+	menu.add_option("Volume", func() -> String: return "%d%%" % int(round(s.get_value("volume") * 100.0)),
+		func(d: int) -> void:
+			s.set_value("volume", clampf(snappedf(s.get_value("volume") + d * 0.1, 0.1), 0.0, 1.0))
+			AudioServer.set_bus_volume_db(0, linear_to_db(maxf(s.get_value("volume"), 0.001))))
+	menu.add_option("Ambience", func() -> String: return "%d%%" % int(round(s.get_value("ambience") * 100.0)),
+		func(d: int) -> void:
+			s.set_value("ambience", clampf(snappedf(s.get_value("ambience") + d * 0.1, 0.1), 0.0, 1.0))
+			ambience.volume = s.get_value("ambience"))
+	menu.add_option("Fullscreen", func() -> String: return _on_off(s.get_value("fullscreen")),
+		func(_d: int) -> void: _toggle_fullscreen())
+	menu.add_option("Race mode", func() -> String: return _on_off(race.active),
+		func(_d: int) -> void: _toggle_race())
+	menu.add_option("Spawn point", func() -> String: return spawn_points[spawn_index].name,
+		func(d: int) -> void: _next_spawn(d))
+	menu.add_action("Reset quad", func() -> void:
+		drone.reset_to_spawn()
+		menu.close())
+	menu.add_action("Quit", func() -> void: _quit())
+
+
+func _on_off(v: bool) -> String:
+	return "ON" if v else "OFF"
+
+
+func _open_menu() -> void:
+	if menu.visible or _warming:
+		return
+	get_tree().paused = true
+	for action: String in BINDINGS:
+		Input.action_release(action)
+	menu.open()
+
+
+func _close_menu() -> void:
+	get_tree().paused = false
+	_save_settings()
+
+
+func _quit() -> void:
+	_save_settings()
+	get_tree().quit()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			_quit()
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			# Keys released while the window wasn't focused never arrive.
+			if pause_on_focus_loss and drone != null and not get_tree().paused:
+				_open_menu()
+
+
+# --- Input ----------------------------------------------------------------------
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_echo() or _warming:
+	if event.is_echo() or _warming or menu.visible:
 		return
 	if event.is_action_pressed("pause"):
-		get_tree().paused = not get_tree().paused
-		if get_tree().paused and not osd.help_visible():
-			osd.toggle_help()
-		return
-	if get_tree().paused:
-		if event.is_action_pressed("help"):
-			osd.toggle_help()
-		return
-	if event.is_action_pressed("arm"):
+		_open_menu()
+	elif event.is_action_pressed("arm"):
 		drone.toggle_arm()
 		if drone.armed and osd.help_visible():
 			osd.toggle_help()
 	elif event.is_action_pressed("reset"):
 		drone.reset_to_spawn()
+		race.restart()
+	elif event.is_action_pressed("recover"):
+		drone.recover_here()
+	elif event.is_action_pressed("spawn"):
+		_next_spawn(1)
+	elif event.is_action_pressed("race"):
+		_toggle_race()
 	elif event.is_action_pressed("flight_mode"):
-		var m := drone.model
-		m.mode = FlightModel.Mode.ANGLE if m.mode == FlightModel.Mode.ACRO else FlightModel.Mode.ACRO
-		m.reset_controller()
+		_toggle_flight_mode()
 	elif event.is_action_pressed("camera"):
 		_set_camera((camera_mode + 1) % CAMERA_NAMES.size())
 	elif event.is_action_pressed("uptilt"):
@@ -283,13 +489,75 @@ func _unhandled_input(event: InputEvent) -> void:
 		osd.toggle_help()
 	elif event.is_action_pressed("rates"):
 		drone.model.apply_rate_preset(drone.model.rate_preset + 1)
+		osd.notify("RATES " + drone.model.rate_preset_name())
 	elif event.is_action_pressed("stick_slower"):
 		drone.sticks.ramp_time = minf(drone.sticks.ramp_time + 0.04, 0.6)
 	elif event.is_action_pressed("stick_faster"):
 		drone.sticks.ramp_time = maxf(drone.sticks.ramp_time - 0.04, 0.08)
 	elif event.is_action_pressed("graphics"):
 		apply_graphics((graphics + 1) % GRAPHICS.size())
+		osd.notify("GRAPHICS " + GRAPHICS[graphics].name)
+	elif event.is_action_pressed("fullscreen"):
+		_toggle_fullscreen()
+	elif event.is_action_pressed("screenshot"):
+		_screenshot()
 
+
+func _toggle_flight_mode() -> void:
+	var m := drone.model
+	m.mode = FlightModel.Mode.ANGLE if m.mode == FlightModel.Mode.ACRO else FlightModel.Mode.ACRO
+	m.reset_controller()
+
+
+func _toggle_race() -> void:
+	if race.gate_count() == 0:
+		osd.notify("NO RACE COURSE IN THIS WORLD")
+		return
+	race.set_active(not race.active)
+	osd.notify("RACE MODE: fly through gate 1 to start" if race.active else "RACE MODE OFF")
+
+
+func _toggle_fullscreen() -> void:
+	var full := not bool(settings.get_value("fullscreen"))
+	settings.set_value("fullscreen", full)
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _next_spawn(step: int) -> void:
+	spawn_index = posmod(spawn_index + step, spawn_points.size())
+	drone.set_spawn(spawn_points[spawn_index].transform)
+	drone.reset_to_spawn()
+	race.restart()
+	osd.notify("SPAWN: " + spawn_points[spawn_index].name)
+
+
+func _screenshot() -> void:
+	DirAccess.make_dir_recursive_absolute("user://screenshots")
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
+	var path := "user://screenshots/fpv_%s.png" % stamp
+	get_viewport().get_texture().get_image().save_png(path)
+	osd.notify("SCREENSHOT SAVED: " + ProjectSettings.globalize_path(path).get_file())
+
+
+func _on_gap(gap_name: String, first: bool) -> void:
+	osd.callout(("NEW GAP!  " if first else "GAP  ") + gap_name)
+	if first:
+		settings.gaps_found = gaps.found_names()
+		settings.save_file()
+
+
+func _on_lap(time: float, best: bool) -> void:
+	osd.callout(("NEW BEST LAP  " if best else "LAP  ") + _lap_string(time))
+	if best:
+		settings.best_lap = time
+		settings.save_file()
+
+
+static func _lap_string(t: float) -> String:
+	return "%d:%05.2f" % [int(t) / 60, fmod(t, 60.0)]
+
+
+# --- Graphics -------------------------------------------------------------------
 
 ## Switches preset. `keep_scale` keeps the current dynamic resolution (used when
 ## stepping down automatically) instead of starting at the preset's maximum.
@@ -382,6 +650,8 @@ func _set_render_scale(scale: float) -> void:
 	_scale_cooldown = 0.6
 
 
+# --- Cameras, link, per-frame ----------------------------------------------------------
+
 func _set_camera(mode: int) -> void:
 	camera_mode = mode
 	if CAMERA_NAMES[mode] == "CHASE":
@@ -389,11 +659,18 @@ func _set_camera(mode: int) -> void:
 	# Only the onboard camera has the fisheye lens look.
 	var fpv := mode == 0
 	var mat := lens.material as ShaderMaterial
-	mat.set_shader_parameter("strength", 0.5 if fpv else 0.0)
+	mat.set_shader_parameter("strength", float(settings.get_value("lens")) if fpv else 0.0)
 	mat.set_shader_parameter("aberration", 0.004 if fpv else 0.0)
 	mat.set_shader_parameter("vignette", 0.45 if fpv else 0.15)
 	mat.set_shader_parameter("grain", 0.018 if fpv else 0.0)
 	osd.camera_mode_name = CAMERA_NAMES[mode]
+
+
+func _physics_process(delta: float) -> void:
+	if _warming or get_tree().paused or not drone.armed:
+		return
+	tricks.update(delta, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
+		drone.global_position, drone.linear_velocity, drone.model.ground_distance)
 
 
 func _process(delta: float) -> void:
@@ -402,7 +679,7 @@ func _process(delta: float) -> void:
 	var t := drone.get_global_transform_interpolated()
 	match camera_mode:
 		1:
-			_place_chase_camera(1.0 - exp(-delta * 6.0))
+			_place_chase_camera(delta)
 		2:
 			var dist := los_camera.global_position.distance_to(t.origin)
 			if dist > 0.5:
@@ -416,17 +693,64 @@ func _process(delta: float) -> void:
 	elif camera_mode == 2:
 		src = los_camera
 	view_camera.global_transform = src.get_global_transform_interpolated()
+	if camera_mode == 0 and not get_tree().paused:
+		# Frame vibration reaching the camera through its TPU mount: tiny and fast.
+		var amp := 0.0035 * drone.model.vibration
+		view_camera.rotate_object_local(Vector3.RIGHT, randf_range(-amp, amp))
+		view_camera.rotate_object_local(Vector3.FORWARD, randf_range(-amp, amp))
 	view_camera.fov = src.fov
 	view_camera.near = src.near
 	view_camera.far = src.far
 	view_camera.cull_mask = src.cull_mask
 	_update_dynamic_resolution(delta)
+	_update_link(delta, t.origin)
 	# Onboard you hear the quad full blast; from the ground it fades with distance.
 	var dist_to_quad := view_camera.global_position.distance_to(t.origin)
 	drone.audio.distance_gain = 0.8 if camera_mode == 0 else clampf(3.0 / maxf(dist_to_quad, 3.0), 0.05, 1.0)
+	drone.sounds.volume = 1.0 if camera_mode == 0 else clampf(4.0 / maxf(dist_to_quad, 4.0), 0.1, 1.0)
+	ambience.indoors = 1.0 if camera_mode != 2 and drone.indoors() else 0.0
+	osd.link_quality = link_quality
+	overlay.link_quality = link_quality
+	overlay.show_horizon = drone.model.mode == FlightModel.Mode.ANGLE and camera_mode == 0
+	osd.gaps_text = "GAPS %d/%d" % [gaps.found_count(), gaps.total()] if gaps.total() > 0 else ""
+	if race.active:
+		var best := "  BEST " + _lap_string(race.best_lap) if race.best_lap > 0.0 else ""
+		var lap := _lap_string(race.lap_time) if race.running else "--:--"
+		osd.race_text = "LAP %s   GATE %d/%d%s" % [lap, race.next_gate + 1, race.gate_count(), best]
+	else:
+		osd.race_text = ""
 
 
-func _place_chase_camera(weight: float) -> void:
+## Simulated video link: range from the pilot plus solid obstacles in between
+## (concrete eats 5.8 GHz). Drives the OSD link quality and the lens breakup.
+func _update_link(delta: float, quad: Vector3) -> void:
+	_link_tick -= delta
+	if _link_tick <= 0.0:
+		_link_tick = 0.1
+		var d := pilot_position.distance_to(quad)
+		var q := clampf(1.0 - (d - LINK_RANGE.x) / (LINK_RANGE.y - LINK_RANGE.x), 0.0, 1.0)
+		var space := drone.get_world_3d().direct_space_state
+		var from := pilot_position
+		for _i in 2:
+			var query := PhysicsRayQueryParameters3D.create(from, quad)
+			query.exclude = [drone.get_rid()]
+			var hit := space.intersect_ray(query)
+			if hit.is_empty():
+				break
+			q *= OBSTACLE_LOSS
+			from = hit.position + (quad - from).normalized() * 0.4
+		_link_target = q
+	link_quality = lerpf(link_quality, _link_target, 1.0 - exp(-delta * 4.0))
+	_flash = maxf(0.0, _flash - delta * 3.0)
+	var mat := lens.material as ShaderMaterial
+	var fpv := camera_mode == 0
+	mat.set_shader_parameter("breakup", clampf((0.45 - link_quality) / 0.45, 0.0, 1.0) if fpv else 0.0)
+	mat.set_shader_parameter("flash", _flash if fpv else 0.0)
+
+
+## Chase camera: critically damped follow behind and above the quad that never
+## ends up inside a wall.
+func _place_chase_camera(delta: float) -> void:
 	var t := drone.get_global_transform_interpolated()
 	var fwd := -t.basis.z
 	fwd.y = 0.0
@@ -435,6 +759,19 @@ func _place_chase_camera(weight: float) -> void:
 		fwd.y = 0.0
 	fwd = fwd.normalized()
 	var want := t.origin - fwd * 1.8 + Vector3.UP * 0.55
-	chase_camera.global_position = chase_camera.global_position.lerp(want, weight)
+	var query := PhysicsRayQueryParameters3D.create(t.origin, want)
+	query.exclude = [drone.get_rid()]
+	var hit := drone.get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		want = hit.position + (t.origin - want).normalized() * 0.2
+	if delta >= 1.0:
+		chase_camera.global_position = want
+		_chase_velocity = Vector3.ZERO
+	else:
+		var omega := 9.0
+		var x := chase_camera.global_position - want
+		var temp := (_chase_velocity + omega * x) * delta
+		_chase_velocity = (_chase_velocity - omega * temp) * exp(-omega * delta)
+		chase_camera.global_position = want + (x + temp) * exp(-omega * delta)
 	if chase_camera.global_position.distance_to(t.origin) > 0.1:
 		chase_camera.look_at(t.origin + fwd * 1.5, Vector3.UP)
