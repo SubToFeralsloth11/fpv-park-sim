@@ -62,7 +62,7 @@ func _ready() -> void:
 	_make("battery", Control.PRESET_TOP_RIGHT, Vector2(-40, 28), 22)
 	_make("mah", Control.PRESET_TOP_RIGHT, Vector2(-40, 58), 18)
 	_make("fps", Control.PRESET_TOP_RIGHT, Vector2(-40, 88), 13)
-	_make("lq", Control.PRESET_TOP_RIGHT, Vector2(-170, 100), 15)
+	_make("lq", Control.PRESET_TOP_RIGHT, Vector2(-82, 112), 15)
 	_make("race", Control.PRESET_CENTER_TOP, Vector2(0, 24), 24)
 	_make("home", Control.PRESET_CENTER_TOP, Vector2(0, 112), 15)
 	_make("timer", Control.PRESET_BOTTOM_RIGHT, Vector2(-40, -40), 22)
@@ -127,6 +127,11 @@ func show_stats(stats: Dictionary, tricks: Dictionary) -> void:
 
 func hide_stats() -> void:
 	_stats_panel.visible = false
+
+
+## True while a panel covers the middle of the screen.
+func panel_open() -> bool:
+	return _help_panel.visible or _stats_panel.visible
 
 
 func toggle_help() -> void:

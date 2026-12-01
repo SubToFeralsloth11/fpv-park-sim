@@ -1,6 +1,6 @@
 # FPV Park Sim
 
-Keyboard-only FPV drone simulator in Godot 4.7 (Forward+). Fly a 5-inch 6S freestyle quad around a park with an abandoned concrete "bando" and a two-storey glass pavilion, both with interiors you can fly through.
+Keyboard-only FPV drone simulator in Godot 4.7 (Forward+). Fly a 5-inch 6S freestyle quad around a park with an abandoned concrete "bando" and a two-storey glass pavilion, both with interiors you can fly through. There is also a 32 m water tower to dive, a scaffold tower, concrete culverts, 17 freestyle gaps to find and an 11-gate race course.
 
 Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 
@@ -22,8 +22,15 @@ Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 | [ / ] | Stick speed: how fast a held key travels to full stick |
 | C | Camera: FPV / chase / line of sight from the pilot spot |
 | T | FPV camera uptilt (0-45°) |
-| H | Help, ESC pause |
+| P | Next spawn point: launch pad, bando roof, pavilion balcony, pond shore, skate pad |
+| B | Put the quad upright where it is (keeps the battery) |
+| N | Race mode: gates appear, the lap timer starts at gate 1, the best lap is saved |
 | V | Graphics preset: performance / balanced / high / ultra (SDFGI) |
+| H | Help |
+| ESC | Pause menu with settings (saved between runs) |
+| F11 / F12 | Fullscreen / screenshot (saved to the Godot user folder) |
+
+The pause menu also sets airmode, camera FOV, HD digital or analog video, fisheye strength, wind (calm, breeze, gusty), prop damage, the on-screen stick overlay, volume and ambience. The menu opens by itself when the window loses focus, so keys can't get stuck.
 
 Each stick key works like an analog stick. A tap gives a small correction and holding moves it further, reaching full stick after about 0.28 s, so flips come from holding the stick, not from a trick button. A power loop is: punch, pitch back and hold, then chop throttle over the top and catch the quad on the way out.
 
@@ -37,13 +44,17 @@ The quad is simulated, not animated:
 - **Aerodynamics:** drag on each axis, rotor H-force, and prop-wash shake when you drop through your own disturbed air.
 - **Battery:** a 6S 1100 mAh LiPo whose voltage sags under load (about 21 V on a punch). Thrust follows the voltage, so the quad gets weaker as the pack drains.
 - **Wind:** gusty breeze that mostly dies down under a roof.
-- **Crashes:** a hit that changes the quad's speed by more than 11 m/s breaks the props and disarms it. Lighter bumps just knock it around.
+- **Crashes:** a hit that changes the quad's speed by more than 11 m/s breaks the props and disarms it, and the buzzer starts beeping so you can find it. Hits from 3.5 m/s chip the nearest prop: it loses thrust and shakes the frame (and the camera) until you reset.
+- **Feel:** Betaflight-style RC smoothing on the sticks, ground effect when hovering low, and an airmode switch (without it, a chopped throttle leaves the quad limp).
+- **Prop wash:** close to the ground the props blow up dust (grey indoors), flatten the grass and ripple the pond.
+- **Video link:** range from the pilot and walls in between lower the link quality shown on the OSD. HD digital breaks into blocks; analog gets static and rolling lines.
 - **FPV camera:** a wide rectilinear render warped toward fisheye, with chromatic aberration, vignette, slight grain and a Betaflight-style OSD.
-- **Motor sound:** synthesized per motor from rpm, so the four motors beat against each other.
+- **Sound:** motor sound synthesized per motor from rpm, so the four motors beat against each other, plus arming beeps, the low-battery and lost-quad buzzer, impact thuds, and a park ambience of birds, breeze and distant city that is muffled indoors.
+- **OSD:** battery, current, mAh, link quality, home arrow and distance, artificial horizon in ANGLE mode, optional stick overlay, trick callouts (rolls, flips, power loops, yaw spins, inverted hangs, dives, proxy passes), gap callouts, race timer, and a flight summary after you disarm.
 
 ## Tests
 
-`godot --headless --path . -s res://tests/run_tests.gd` checks hover throttle, rate tracking, flip time, airmode, angle mode, top speed, battery sag, keyboard stick feel, and the real rigid body: arming rules, take-off, crashing into a wall, reset, turtle mode, and flying in through the pavilion door, the bando loading door and the bando's broken back wall.
+`godot --headless --path . -s res://tests/run_tests.gd` checks hover throttle, rate tracking, flip time, airmode on and off, angle mode, top speed, battery sag, ground effect, prop damage, keyboard stick feel, trick detection, settings persistence, and the real rigid body: arming rules, take-off, crashing into a wall, chipping a prop, reset, turtle mode, recovering upright, and flying in through the pavilion door, the bando loading door and the bando's broken back wall.
 
 `godot --path . -s res://tests/capture_flight.gd` flies a short scripted hop and saves screenshots to `screenshots/`. `godot --path . -s res://tests/bench_graphics.gd` hovers and flies at four spots for each graphics preset and prints fps and the share of frames that missed 60.
 

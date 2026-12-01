@@ -1,7 +1,7 @@
 class_name RaceCourse
 extends Node3D
 ## Time-trial course through the world's `race_gate` markers (sorted by name):
-## padded gate frames with LED strips (next gate lit green), a trigger in each
+## padded gate frames (fitted to doorways, posts reaching the ground) with LED strips (next gate lit green), a trigger in each
 ## opening, lap timing that starts at the first gate and best lap tracking.
 ## Hidden and non-colliding unless race mode is on.
 
@@ -36,36 +36,49 @@ func setup(drone: RigidBody3D, best: float) -> void:
 	var foam_dark := StandardMaterial3D.new()
 	foam_dark.albedo_color = Color(0.05, 0.05, 0.06)
 	foam_dark.roughness = 0.8
+	var space := get_world_3d().direct_space_state
 	for i in markers.size():
 		var gate := Node3D.new()
 		add_child(gate)
 		gate.global_transform = markers[i].global_transform
+		# Fit the frame to its spot: narrower in doorways, posts down to the ground.
+		var b := gate.global_basis
+		var c := gate.global_position
+		var half_w := OPENING.x * 0.5
+		for side in [b.x, -b.x]:
+			var d := _ray(space, c, side, half_w + POST + 0.4)
+			half_w = minf(half_w, d - POST - 0.08)
+		var half_h := OPENING.y * 0.5
+		half_h = minf(half_h, _ray(space, c, b.y, half_h + POST + 0.4) - POST - 0.08)
+		var below := _ray(space, c, -b.y, 6.0)
+		var bottom := -below if below < 6.0 else -(OPENING.y * 0.5 + POST)
+		var top := half_h + POST
+		var mat: Material = foam if i % 2 == 0 else foam_dark
+		var alt: Material = foam_dark if i % 2 == 0 else foam
 		var body := StaticBody3D.new()
 		gate.add_child(body)
 		_bodies.append(body)
-		var w := OPENING.x * 0.5 + POST * 0.5
-		var h := OPENING.y + POST
-		# Posts, top bar, and feet so the gate stands on the ground.
-		_frame_box(body, Vector3(-w, h * 0.5 - OPENING.y * 0.5 - POST * 0.5, 0), Vector3(POST, h + POST, POST), foam if i % 2 == 0 else foam_dark)
-		_frame_box(body, Vector3(w, h * 0.5 - OPENING.y * 0.5 - POST * 0.5, 0), Vector3(POST, h + POST, POST), foam if i % 2 == 0 else foam_dark)
-		_frame_box(body, Vector3(0, OPENING.y * 0.5 + POST * 0.5, 0), Vector3(OPENING.x + POST * 2.0, POST, POST), foam_dark if i % 2 == 0 else foam)
+		var post_len := top - bottom
+		for sx in [-1.0, 1.0]:
+			_frame_box(body, Vector3(sx * (half_w + POST * 0.5), bottom + post_len * 0.5, 0), Vector3(POST, post_len, POST), mat)
+		_frame_box(body, Vector3(0, half_h + POST * 0.5, 0), Vector3(half_w * 2.0 + POST * 2.0, POST, POST), alt)
 		var led := StandardMaterial3D.new()
 		led.emission_enabled = true
 		led.albedo_color = Color(0.1, 0.1, 0.1)
 		_led_mats.append(led)
 		var strip := MeshInstance3D.new()
 		var sm := BoxMesh.new()
-		sm.size = Vector3(OPENING.x, 0.04, 0.05)
+		sm.size = Vector3(half_w * 2.0, 0.04, 0.05)
 		strip.mesh = sm
 		strip.material_override = led
-		strip.position = Vector3(0, OPENING.y * 0.5 + 0.005, -POST * 0.5 - 0.01)
+		strip.position = Vector3(0, half_h + 0.005, -POST * 0.5 - 0.01)
 		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		gate.add_child(strip)
 		var number := Label3D.new()
 		number.text = str(i + 1)
 		number.font_size = 96
 		number.outline_size = 18
-		number.position = Vector3(0, OPENING.y * 0.5 + POST + 0.45, 0)
+		number.position = Vector3(0, top + 0.45, 0)
 		number.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 		gate.add_child(number)
 		var area := Area3D.new()
@@ -74,7 +87,7 @@ func setup(drone: RigidBody3D, best: float) -> void:
 		area.collision_mask = 1
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(OPENING.x, OPENING.y, 0.8)
+		box.size = Vector3(half_w * 2.0, half_h * 2.0, 0.8)
 		shape.shape = box
 		area.add_child(shape)
 		gate.add_child(area)
@@ -145,3 +158,9 @@ func _frame_box(body: StaticBody3D, pos: Vector3, size: Vector3, mat: Material) 
 	cs.shape = shape
 	cs.position = pos
 	body.add_child(cs)
+
+
+## Distance to the first solid thing along dir, or max_dist if nothing.
+static func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, dir: Vector3, max_dist: float) -> float:
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * max_dist))
+	return from.distance_to(hit.position) if not hit.is_empty() else max_dist

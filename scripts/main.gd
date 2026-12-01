@@ -110,6 +110,7 @@ var _link_target := 1.0
 var _link_tick := 0.0
 var _flash := 0.0
 var _chase_velocity := Vector3.ZERO
+var _impact_shake := 0.0  # decaying camera jolt after a knock
 
 
 static func register_bindings() -> void:
@@ -151,6 +152,7 @@ func _ready() -> void:
 		if on:
 			tricks.reset())
 	drone.crashed.connect(func(_s: float) -> void: _flash = 1.0)
+	drone.impacted.connect(func(speed: float) -> void: _impact_shake = maxf(_impact_shake, clampf(speed / 8.0, 0.0, 1.0)))
 
 	chase_camera = Camera3D.new()
 	chase_camera.fov = 75.0
@@ -694,8 +696,10 @@ func _process(delta: float) -> void:
 		src = los_camera
 	view_camera.global_transform = src.get_global_transform_interpolated()
 	if camera_mode == 0 and not get_tree().paused:
-		# Frame vibration reaching the camera through its TPU mount: tiny and fast.
-		var amp := 0.0035 * drone.model.vibration
+		# Frame vibration reaching the camera through its TPU mount (tiny and
+		# fast), plus a jolt when the quad hits something.
+		_impact_shake = maxf(0.0, _impact_shake - delta * 4.0)
+		var amp := 0.0035 * drone.model.vibration + 0.03 * _impact_shake * _impact_shake
 		view_camera.rotate_object_local(Vector3.RIGHT, randf_range(-amp, amp))
 		view_camera.rotate_object_local(Vector3.FORWARD, randf_range(-amp, amp))
 	view_camera.fov = src.fov
@@ -711,7 +715,7 @@ func _process(delta: float) -> void:
 	ambience.indoors = 1.0 if camera_mode != 2 and drone.indoors() else 0.0
 	osd.link_quality = link_quality
 	overlay.link_quality = link_quality
-	overlay.show_horizon = drone.model.mode == FlightModel.Mode.ANGLE and camera_mode == 0
+	overlay.show_horizon = drone.model.mode == FlightModel.Mode.ANGLE and camera_mode == 0 and not osd.panel_open() and not menu.visible
 	osd.gaps_text = "GAPS %d/%d" % [gaps.found_count(), gaps.total()] if gaps.total() > 0 else ""
 	if race.active:
 		var best := "  BEST " + _lap_string(race.best_lap) if race.best_lap > 0.0 else ""

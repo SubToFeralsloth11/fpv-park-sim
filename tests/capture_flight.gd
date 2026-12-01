@@ -56,7 +56,49 @@ func _run() -> void:
 		drone.stick_override = {"throttle": 0.33}
 		await _frames(100)
 		await _shot(spot[0])
+	# Prop wash: hover low over the lawn by the pad.
+	await _hover_at("dust", Vector3(0, 0.15, 36), Vector3(0, 0, 0), 0.27, 150)
+	main._set_camera(1)
+	await _frames(40)
+	await _shot("dust_chase")
+	main._set_camera(0)
+	await _shot("dust_fpv")
+	# Disarming after a flight shows the stats screen.
+	drone.toggle_arm()
+	await _frames(10)
+	await _shot("stats")
+	# Analog video behind the concrete building, far from the pilot.
+	main.settings.set_value("video", 1)
+	(main.lens.material as ShaderMaterial).set_shader_parameter("analog", 1.0)
+	await _hover_at("analog", Vector3(-30, 3, -48), Vector3(-30, 3, -80), 0.33, 120)
+	await _shot("analog_behind_bando")
+	main.settings.set_value("video", 0)
+	(main.lens.material as ShaderMaterial).set_shader_parameter("analog", 0.0)
+	# Race course from the chase camera.
+	main._toggle_race()
+	await _hover_at("race", Vector3(0, 2, 40), Vector3(0, 2, 0), 0.31, 60)
+	main._set_camera(1)
+	await _frames(40)
+	await _shot("race_chase")
+	main._set_camera(0)
+	await _shot("race_fpv")
+	main._open_menu()
+	await _frames(5)
+	await _shot("menu")
+	main.menu.close()
 	quit(0)
+
+
+func _hover_at(_label: String, from: Vector3, to: Vector3, throttle: float, frames: int) -> void:
+	var drone: Drone = main.drone
+	var flat := Vector3(to.x - from.x, 0, to.z - from.z).normalized()
+	drone.set_spawn(Transform3D(Basis.looking_at(flat, Vector3.UP), from))
+	drone.reset_to_spawn()
+	drone.stick_override = {"throttle": 0.0}
+	await _frames(4)
+	drone.toggle_arm()
+	drone.stick_override = {"throttle": throttle}
+	await _frames(frames)
 
 
 func _shot(name: String) -> void:

@@ -35,7 +35,7 @@ func _draw() -> void:
 	if show_horizon:
 		_draw_horizon(c, b)
 	_draw_home(c, b)
-	_draw_link(Vector2(size.x - 160, 118))
+	_draw_link(Vector2(size.x - 75, 130))
 	if show_sticks:
 		_draw_sticks(Vector2(c.x, size.y - 70))
 
