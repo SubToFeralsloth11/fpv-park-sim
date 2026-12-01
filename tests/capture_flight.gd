@@ -36,6 +36,12 @@ func _run() -> void:
 	await _frames(30)
 	await _shot("hover_fpv")
 	print("drone at ", drone.global_position, " armed=", drone.armed, " crashed=", drone.is_crashed)
+	await _frames(90)
+	print("FPS fpv+lens=%d" % Engine.get_frames_per_second())
+	main.lens.visible = false
+	await _frames(90)
+	print("FPS fpv-nolens=%d" % Engine.get_frames_per_second())
+	main.lens.visible = true
 	quit(0)
 
 

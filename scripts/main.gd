@@ -76,7 +76,7 @@ func _ready() -> void:
 	lens_layer.layer = 0
 	add_child(lens_layer)
 	lens = ColorRect.new()
-	lens.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	lens.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = LENS_SHADER

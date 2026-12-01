@@ -28,6 +28,9 @@ var uptilt_index := 3
 var fpv_camera: Camera3D
 var visual: DroneVisual
 var audio: MotorAudio
+## Mean breeze; gusts are layered on top, and it dies down under a roof.
+@export var wind_mean := Vector3(1.8, 0.0, 1.1)
+@export var wind_gust := 2.2
 
 var _expected_velocity := Vector3.ZERO
 var _reset_pending := false
@@ -36,6 +39,10 @@ var _throttle := 0.0
 var _yaw := 0.0
 var _pitch := 0.0
 var _roll := 0.0
+var _wind_noise := FastNoiseLite.new()
+var _wind_time := 0.0
+var _shelter := 0.0  # 1 when something overhead blocks the breeze (indoors)
+var _shelter_tick := 0
 
 
 func _ready() -> void:
@@ -161,6 +168,7 @@ func _physics_process(delta: float) -> void:
 		flight_time += delta
 	arm_block_timer = maxf(0.0, arm_block_timer - delta)
 	top_speed = maxf(top_speed, linear_velocity.length())
+	_update_wind(delta)
 	if audio:
 		audio.airspeed = linear_velocity.length()
 	# Lost in the void or far away: put it back.
@@ -195,3 +203,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 func current_sticks() -> Vector4:
 	return Vector4(_throttle, _yaw, _pitch, _roll)
+
+
+func _update_wind(delta: float) -> void:
+	_wind_time += delta
+	_shelter_tick -= 1
+	if _shelter_tick <= 0:
+		_shelter_tick = 12
+		var from := global_position + Vector3.UP * 0.2
+		var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.UP * 30.0)
+		query.exclude = [get_rid()]
+		var covered := not get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+		_shelter = 1.0 if covered else 0.0
+	var n := _wind_noise
+	var gust := Vector3(n.get_noise_2d(_wind_time * 9.0, 0.0), n.get_noise_2d(_wind_time * 9.0, 40.0) * 0.35,
+		n.get_noise_2d(_wind_time * 9.0, 80.0)) * wind_gust * 2.0
+	var target := (wind_mean + gust) * (1.0 - 0.9 * _shelter)
+	model.wind = model.wind.lerp(target, 1.0 - exp(-delta * 1.5))

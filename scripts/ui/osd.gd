@@ -33,7 +33,7 @@ var _fps_timer := 0.0
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_font.font_names = PackedStringArray(["Menlo", "Monaco", "Consolas", "DejaVu Sans Mono", "Courier New"])
@@ -59,7 +59,7 @@ func _ready() -> void:
 	sb.set_corner_radius_all(10)
 	sb.set_content_margin_all(22)
 	_help_panel.add_theme_stylebox_override("panel", sb)
-	_help_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_help_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	add_child(_help_panel)
@@ -98,7 +98,7 @@ func _make(key: String, preset: int, offset: Vector2, font_size: int) -> void:
 	l.label_settings = ls
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
-	l.set_anchors_preset(preset)
+	l.set_anchors_and_offsets_preset(preset)
 	match preset:
 		Control.PRESET_TOP_RIGHT, Control.PRESET_BOTTOM_RIGHT:
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

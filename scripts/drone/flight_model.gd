@@ -71,6 +71,7 @@ var force := Vector3.ZERO  # world space, excluding gravity
 var torque := Vector3.ZERO  # world space
 var rate_setpoint := Vector3.ZERO  # body rad/s
 var prop_wash := 0.0  # 0..1, how hard the quad is descending through its own wash
+var wind := Vector3.ZERO  # world air velocity (m/s), set by the owner each tick
 
 var _iterm := Vector3.ZERO
 var _prev_rate := Vector3.ZERO
@@ -137,7 +138,7 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 		throttle: float, yaw: float, pitch: float, roll: float, armed: bool) -> void:
 	var inv := basis.transposed()
 	var w := inv * angular_velocity
-	var v := inv * velocity
+	var v := inv * (velocity - wind)
 	var vf := voltage / (cells * CELL_FULL)
 
 	var targets := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
