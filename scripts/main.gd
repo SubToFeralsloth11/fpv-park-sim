@@ -34,8 +34,8 @@ const BINDINGS := {
 	"throttle_up": [KEY_W], "throttle_down": [KEY_S],
 	"yaw_left": [KEY_A], "yaw_right": [KEY_D],
 	"pitch_forward": [KEY_UP, KEY_I], "pitch_back": [KEY_DOWN, KEY_K],
-	"roll_left": [KEY_LEFT, KEY_J], "roll_right": [KEY_RIGHT, KEY_L],
-	"punch": [KEY_SPACE], "cut": [KEY_Q],
+	"roll_left": [KEY_LEFT, KEY_J], "roll_right": [KEY_RIGHT],
+	"punch": [KEY_Z], "cut": [KEY_Q], "replay": [KEY_L], "slowmo": [KEY_SPACE],
 	"arm": [KEY_E], "reset": [KEY_R], "flight_mode": [KEY_F], "camera": [KEY_C],
 	"uptilt": [KEY_T], "help": [KEY_H, KEY_F1], "rates": [KEY_G],
 	"stick_slower": [KEY_BRACKETLEFT], "stick_faster": [KEY_BRACKETRIGHT],
@@ -71,6 +71,18 @@ const HITCH := 0.1  # s
 const LINK_RANGE := Vector2(250.0, 750.0)
 const OBSTACLE_LOSS := 0.55
 const FOVS := [90.0, 100.0, 110.0, 120.0]
+## Replay: last REPLAY_SECONDS of flight, sampled at REPLAY_HZ.
+const REPLAY_SECONDS := 30.0
+const REPLAY_HZ := 60.0
+const REPLAY_FRAMES := int(REPLAY_SECONDS * REPLAY_HZ)
+const SLOWMO_SCALE := 0.3
+## Near miss: passing within NEAR_DIST of something at NEAR_SPEED+ without
+## touching it. Rays go out horizontally and up (skimming the grass doesn't count).
+const NEAR_DIST := 0.6
+const NEAR_SPEED := 7.0  # m/s
+const NEAR_DIRS := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1),
+	Vector3(0.7071, 0, 0.7071), Vector3(-0.7071, 0, 0.7071), Vector3(0.7071, 0, -0.7071),
+	Vector3(-0.7071, 0, -0.7071), Vector3(0, 1, 0)]
 
 var graphics := 0
 var dynamic_resolution := true
@@ -120,6 +132,18 @@ var _chase_yaw := 0.0         # yaw the chase camera orbits at (smoothed)
 var _chase_target_yaw := 0.0  # quad heading the orbit chases
 var _chase_dist := 0.0        # current camera distance (shortened by walls)
 var _impact_shake := 0.0  # decaying camera jolt after a knock
+var _rec: Array[Transform3D] = []
+var _rec_next := 0
+var _rec_count := 0
+var _rec_tick := 0
+var replaying := false
+var _replay_pos := 0.0
+var _replay_frames: Array[Transform3D] = []
+var _replay_cam := Vector3.ZERO
+var _near_active := false
+var _near_min := INF
+var _near_hit := false
+var _near_cooldown := 0.0
 
 
 static func register_bindings() -> void:
@@ -163,7 +187,10 @@ func _ready() -> void:
 			if osd.help_visible():
 				osd.toggle_help())
 	drone.crashed.connect(func(_s: float) -> void: _flash = 1.0)
-	drone.impacted.connect(func(speed: float) -> void: _impact_shake = maxf(_impact_shake, clampf(speed / 8.0, 0.0, 1.0)))
+	drone.impacted.connect(func(speed: float) -> void:
+		_near_hit = true
+		_impact_shake = maxf(_impact_shake, clampf(speed / 8.0, 0.0, 1.0)))
+	_rec.resize(REPLAY_FRAMES)
 
 	chase_camera = Camera3D.new()
 	chase_camera.fov = 75.0
@@ -488,6 +515,13 @@ func _notification(what: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_echo() or _warming or menu.visible:
 		return
+	if replaying:
+		if event.is_action_pressed("replay") or event.is_action_pressed("pause"):
+			_stop_replay()
+		return
+	if event.is_action_pressed("replay"):
+		_start_replay()
+		return
 	if osd.help_visible() and event is InputEventKey and event.pressed \
 			and (event as InputEventKey).physical_keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]:
 		osd.toggle_help()
@@ -595,6 +629,83 @@ func _on_lap(time: float, best: bool) -> void:
 	if best:
 		settings.best_lap = time
 		settings.save_file()
+
+
+func _start_replay() -> void:
+	if _rec_count < int(REPLAY_HZ):
+		osd.notify("NOTHING TO REPLAY YET")
+		return
+	_replay_frames.clear()
+	for k in _rec_count:
+		_replay_frames.append(_rec[posmod(_rec_next - _rec_count + k, REPLAY_FRAMES)])
+	replaying = true
+	_replay_pos = 0.0
+	_replay_cam = _replay_frames[0].origin + Vector3(0, 0.5, 1.8)
+	get_tree().paused = true
+	osd.notify("REPLAY  (L to exit, hold SPACE for slow-mo)", REPLAY_SECONDS + 5.0)
+
+
+func _stop_replay() -> void:
+	replaying = false
+	_replay_frames.clear()
+	drone.visual.transform = Transform3D.IDENTITY
+	drone.visual.reset_physics_interpolation()
+	get_tree().paused = false
+	osd.notify("LIVE", 1.0)
+
+
+## Moves the quad's model (not its physics body, which stays frozen) along the
+## recording and follows it with a smoothed chase view.
+func _update_replay(delta: float) -> void:
+	_replay_pos += delta * REPLAY_HZ
+	var last := _replay_frames.size() - 1
+	if _replay_pos >= last:
+		_stop_replay()
+		return
+	var i := int(_replay_pos)
+	var f := _replay_pos - i
+	var a := _replay_frames[i]
+	var b := _replay_frames[i + 1]
+	var t := Transform3D(a.basis.slerp(b.basis, f), a.origin.lerp(b.origin, f))
+	drone.visual.global_transform = t
+	drone.visual.reset_physics_interpolation()
+	var fwd := -t.basis.z
+	fwd.y = 0.0
+	var back := -fwd.normalized() if fwd.length_squared() > 0.01 else (_replay_cam - t.origin).normalized()
+	var want := t.origin + back * 2.2 + Vector3.UP * 0.7
+	_replay_cam = _replay_cam.lerp(want, 1.0 - exp(-delta * 5.0))
+	chase_camera.global_position = _replay_cam
+	if _replay_cam.distance_squared_to(t.origin) > 0.01:
+		chase_camera.look_at(t.origin, Vector3.UP)
+
+
+## "CLOSE ONE!" when the quad threads past something fast without touching it.
+func _update_near_miss(delta: float) -> void:
+	_near_cooldown = maxf(0.0, _near_cooldown - delta)
+	var speed := drone.linear_velocity.length()
+	var closest := INF
+	if speed > NEAR_SPEED:
+		var space := drone.get_world_3d().direct_space_state
+		var from := drone.global_position
+		var ex := [drone.get_rid()]
+		for d: Vector3 in NEAR_DIRS:
+			var q := PhysicsRayQueryParameters3D.create(from, from + d * NEAR_DIST * 1.5)
+			q.exclude = ex
+			var hit := space.intersect_ray(q)
+			if not hit.is_empty():
+				closest = minf(closest, from.distance_to(hit.position))
+	if closest < NEAR_DIST:
+		if not _near_active:
+			_near_active = true
+			_near_hit = false
+			_near_min = closest
+		_near_min = minf(_near_min, closest)
+	elif _near_active:
+		_near_active = false
+		if not _near_hit and drone.armed and _near_cooldown <= 0.0:
+			_near_cooldown = 2.0
+			var cm := int(_near_min * 100.0)
+			osd.callout(("INSANE CLOSE ONE!  %d cm" if cm < 25 else "CLOSE ONE!  %d cm") % cm)
 
 
 static func _lap_string(t: float) -> String:
@@ -710,7 +821,16 @@ func _set_camera(mode: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _warming or get_tree().paused or not drone.armed:
+	if _warming or get_tree().paused:
+		return
+	_rec_tick += 1
+	if _rec_tick % 4 == 0:  # 240 Hz physics -> 60 Hz recording
+		_rec[_rec_next] = drone.global_transform
+		_rec_next = (_rec_next + 1) % REPLAY_FRAMES
+		_rec_count = mini(_rec_count + 1, REPLAY_FRAMES)
+		if drone.armed:
+			_update_near_miss(delta * 4.0)
+	if not drone.armed:
 		return
 	tricks.update(delta, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
 		drone.global_position, drone.linear_velocity, drone.model.ground_distance)
@@ -724,6 +844,19 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if _warming:
 		return  # still loading
+	# Hold SPACE: bullet time (pitch drops with it). Eased in real time.
+	var slow := Input.is_action_pressed("slowmo") and not menu.visible
+	var real_dt := delta / maxf(Engine.time_scale, 0.01)
+	Engine.time_scale = move_toward(Engine.time_scale, SLOWMO_SCALE if slow else 1.0, real_dt * 4.0)
+	AudioServer.playback_speed_scale = Engine.time_scale
+	if replaying:
+		_update_replay(delta)
+		view_camera.global_transform = chase_camera.global_transform
+		view_camera.fov = chase_camera.fov
+		view_camera.near = chase_camera.near
+		view_camera.far = chase_camera.far
+		view_camera.cull_mask = chase_camera.cull_mask
+		return
 	var t := drone.get_global_transform_interpolated()
 	match camera_mode:
 		1:

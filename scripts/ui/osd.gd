@@ -22,7 +22,8 @@ const HELP := """[b]FPV PARK SIM - HOW TO FLY[/b]
 F  flight mode: HORIZON (easy, flips) / ACRO (real freestyle, no levelling)
    / ANGLE (always level, no flips)
 M  throttle: AUTO-HOVER / MANUAL (W/S move the throttle and it stays put)
-SPACE hold: full throttle   Q hold: cut throttle (chop before a flip, catch after)
+Z hold: full throttle   Q hold: cut throttle (chop before a flip, catch after)
+SPACE hold: slow-mo   L: replay the last 30 s (L again to exit)
 In ACRO the arrows alone reach full stick: hold to flip, tap to correct.
 
 E  arm / disarm      C  camera: FPV / chase / from the ground   T  camera tilt
