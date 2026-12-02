@@ -70,6 +70,9 @@ var angle_rate_limit := 400.0  # deg/s
 
 # --- State (read by OSD, audio and visuals) ---
 var mode := Mode.ACRO
+## HORIZON trick mode (X): self-levelling off, the quad holds whatever attitude
+## you leave it at, so it can fly knife-edge or upside down. X again levels it.
+var attitude_hold := false
 var motor_speed := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])  # normalised rpm 0..1
 var motor_thrust := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])  # N
 var total_thrust := 0.0
@@ -260,7 +263,7 @@ func step(dt: float, basis: Basis, velocity: Vector3, angular_velocity: Vector3,
 func _setpoint(basis: Basis, yaw: float, pitch: float, roll: float) -> Vector3:
 	var yaw_rate := actual_rate(yaw, 1)
 	var acro := Vector3(-actual_rate(pitch, 0), -yaw_rate, -actual_rate(roll, 2))
-	if mode == Mode.ACRO:
+	if mode == Mode.ACRO or (mode == Mode.HORIZON and attitude_hold):
 		return acro
 	# Horizon: self-level up to HORIZON_LEVEL_STICK, then fade into acro rates
 	# so a full stick throw rolls or flips the quad all the way round.
@@ -306,6 +309,8 @@ func throttle_for_thrust(newtons: float) -> float:
 
 
 func mode_name() -> String:
+	if mode == Mode.HORIZON and attitude_hold:
+		return "HORIZON FREE"
 	return MODE_NAMES[mode]
 
 

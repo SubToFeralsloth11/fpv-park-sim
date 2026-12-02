@@ -42,7 +42,7 @@ const BINDINGS := {
 	"pause": [KEY_ESCAPE], "graphics": [KEY_V],
 	"spawn": [KEY_P], "recover": [KEY_B], "race": [KEY_N],
 	"fullscreen": [KEY_F11], "screenshot": [KEY_F12],
-	"full_throw": [KEY_SHIFT], "throttle_mode": [KEY_M],
+	"full_throw": [KEY_SHIFT], "throttle_mode": [KEY_M], "trick_hold": [KEY_X],
 }
 ## Render presets, cycled with V: screen-space effects of the world's
 ## Environment, sun shadow cost, mesh LOD aggressiveness, and the highest 3D
@@ -507,6 +507,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("flight_mode"):
 		_cycle_flight_mode(1)
 		osd.notify(drone.model.mode_name() + " MODE")
+	elif event.is_action_pressed("trick_hold"):
+		if drone.model.mode != FlightModel.Mode.HORIZON:
+			osd.notify("TRICK HOLD: HORIZON MODE ONLY (F)")
+		else:
+			drone.model.attitude_hold = not drone.model.attitude_hold
+			osd.notify("FREE: HOLDS SIDEWAYS / UPSIDE DOWN" if drone.model.attitude_hold else "SELF-LEVEL ON")
 	elif event.is_action_pressed("throttle_mode"):
 		_toggle_auto_hover()
 		osd.notify("THROTTLE " + _throttle_mode_name())

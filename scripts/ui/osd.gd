@@ -13,6 +13,9 @@ const HELP := """[b]FPV PARK SIM - HOW TO FLY[/b]
 [b]3. Flip![/b]      hold [b]SHIFT + an arrow[/b]: SHIFT+DOWN backflip, SHIFT+UP frontflip,
                SHIFT+LEFT/RIGHT roll. Let go of the arrow when it comes round:
                the quad levels itself. Climb high first.
+[b]4. Tricks[/b]     press [b]X[/b] (HORIZON): it stops levelling and holds any angle, so
+               roll sideways or flip upside down and stay there. W/S thrust.
+               Press X again and it levels itself.
 [b]Crashed?[/b]      R back to the pad.  B flip it upright right here.
 
 [b]When you get better[/b]

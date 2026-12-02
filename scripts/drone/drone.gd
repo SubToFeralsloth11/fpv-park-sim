@@ -377,6 +377,11 @@ func _assisted_throttle(delta: float, up: bool, down: bool, fast := false) -> fl
 	var tilt := global_basis.y.y
 	var spin := global_basis.transposed() * angular_velocity
 	if tilt < 0.3 or Vector2(spin.x, spin.z).length() > 4.0:
+		if model.attitude_hold and model.mode == FlightModel.Mode.HORIZON:
+			# Sideways or upside down on purpose: W/S scale thrust around a
+			# hover-ish push, so you can carve knife-edge or punch inverted.
+			var k := 1.7 if up else (0.1 if down else 0.55)
+			return model.throttle_for_thrust(model.mass * 9.8 * k)
 		return 0.0  # flipping or rolling: chop, then catch it once it stops
 	var target := (climb_speed * float(up) - sink_speed * float(down)) * (fast_factor if fast else 1.0)
 	# Brake before the ground (6 m/s^2) so a fast drop still touches down gently.
