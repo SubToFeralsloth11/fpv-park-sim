@@ -7,6 +7,7 @@ const WORLD_SCENE := "res://scenes/world.tscn"
 const DRONE_SCENE := preload("res://scenes/drone.tscn")
 const LENS_SHADER := preload("res://shaders/fpv/fpv_lens.gdshader")
 const CAMERA_NAMES := ["FPV", "CHASE", "LOS"]
+const CHASE_MAX_LAG := deg_to_rad(35.0)
 ## Shader warm-up viewpoints (from, look at): park, pond, both buildings inside.
 const WARMUP_VIEWS := [
 	[Vector3(25, 28, 70), Vector3(-5, 0, -22)], [Vector3(0, 1.5, 40), Vector3(0, 2.5, -20)],
@@ -111,7 +112,8 @@ var _link_target := 1.0
 var _link_tick := 0.0
 var _flash := 0.0
 var _flip_hint_shown := false
-var _chase_velocity := Vector3.ZERO
+var _chase_yaw := 0.0         # yaw the chase camera orbits at (smoothed)
+var _chase_target_yaw := 0.0  # quad heading the orbit chases
 var _impact_shake := 0.0  # decaying camera jolt after a knock
 
 
@@ -781,30 +783,38 @@ func _update_link(delta: float, quad: Vector3) -> void:
 	mat.set_shader_parameter("flash", _flash if fpv else 0.0)
 
 
-## Chase camera: critically damped follow behind and above the quad that never
-## ends up inside a wall.
+## Chase camera: orbits the quad at a fixed distance and height, swinging round
+## it as the quad turns (the lag is in the orbit angle, so it pivots around the
+## quad instead of cutting across), and never ends up inside a wall.
 func _place_chase_camera(delta: float) -> void:
 	var t := drone.get_global_transform_interpolated()
+	# Heading from the nose; it is meaningless while nose-up/down or inverted
+	# mid-flip, so then follow the quad's yaw rate about world up instead (a pure
+	# flip has none, so the camera holds steady through it).
 	var fwd := -t.basis.z
-	fwd.y = 0.0
-	if fwd.length_squared() < 0.01:
-		fwd = -chase_camera.global_basis.z
-		fwd.y = 0.0
-	fwd = fwd.normalized()
-	var want := t.origin - fwd * 1.8 + Vector3.UP * 0.55
-	var query := PhysicsRayQueryParameters3D.create(t.origin, want)
+	var heading_ok := t.basis.y.y > 0.2 and Vector2(fwd.x, fwd.z).length_squared() > 0.09
+	var heading := atan2(-fwd.x, -fwd.z)
+	if delta >= 1.0:
+		_chase_target_yaw = heading
+		_chase_yaw = heading
+	else:
+		if heading_ok:
+			_chase_target_yaw = heading
+		else:
+			_chase_target_yaw = wrapf(_chase_target_yaw + drone.angular_velocity.y * delta, -PI, PI)
+		_chase_yaw += angle_difference(_chase_yaw, _chase_target_yaw) * (1.0 - exp(-delta * 8.0))
+		# Fast yaw spins: keep the camera swinging with the quad, never more than
+		# 35 degrees off its tail, so it always stays behind.
+		var lag := clampf(angle_difference(_chase_target_yaw, _chase_yaw), -CHASE_MAX_LAG, CHASE_MAX_LAG)
+		_chase_yaw = wrapf(_chase_target_yaw + lag, -PI, PI)
+	var pivot := t.origin + Vector3.UP * 0.12
+	var back := Vector3(sin(_chase_yaw), 0.0, cos(_chase_yaw))  # behind the quad
+	var want := pivot + back * 1.8 + Vector3.UP * 0.5
+	var query := PhysicsRayQueryParameters3D.create(pivot, want)
 	query.exclude = [drone.get_rid()]
 	var hit := drone.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
-		want = hit.position + (t.origin - want).normalized() * 0.2
-	if delta >= 1.0:
-		chase_camera.global_position = want
-		_chase_velocity = Vector3.ZERO
-	else:
-		var omega := 9.0
-		var x := chase_camera.global_position - want
-		var temp := (_chase_velocity + omega * x) * delta
-		_chase_velocity = (_chase_velocity - omega * temp) * exp(-omega * delta)
-		chase_camera.global_position = want + (x + temp) * exp(-omega * delta)
-	if chase_camera.global_position.distance_to(t.origin) > 0.1:
-		chase_camera.look_at(t.origin + fwd * 1.5, Vector3.UP)
+		want = hit.position + (pivot - want).normalized() * 0.2
+	chase_camera.global_position = want
+	if want.distance_to(pivot) > 0.05:
+		chase_camera.look_at(pivot, Vector3.UP)
