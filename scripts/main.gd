@@ -42,17 +42,19 @@ const BINDINGS := {
 	"fullscreen": [KEY_F11], "screenshot": [KEY_F12],
 	"full_throw": [KEY_SHIFT], "throttle_mode": [KEY_M],
 }
-## Render presets, cycled with V: screen-space/GI effects of the world's
+## Render presets, cycled with V: screen-space effects of the world's
 ## Environment, sun shadow cost, mesh LOD aggressiveness, and the highest 3D
-## resolution scale dynamic resolution may use.
+## resolution scale dynamic resolution may use. No SDFGI: switching it on at
+## runtime compiles its shaders on the spot and took the game down on Metal,
+## and it costs hundreds of MB of RAM on an 8 GB machine.
 const GRAPHICS := [
-	{"name": "PERFORMANCE", "scale": 0.8, "ssao": false, "ssil": false, "glow": false, "ssr": false, "vfog": false, "sdfgi": false,
+	{"name": "PERFORMANCE", "scale": 0.8, "ssao": false, "ssil": false, "glow": false, "ssr": false, "vfog": false,
 		"splits": 2, "shadow_dist": 60.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, "pcss": 0.0, "lod": 2.0},
-	{"name": "BALANCED", "scale": 0.9, "ssao": true, "ssil": false, "glow": true, "ssr": false, "vfog": false, "sdfgi": false,
+	{"name": "BALANCED", "scale": 0.9, "ssao": true, "ssil": false, "glow": true, "ssr": false, "vfog": false,
 		"splits": 4, "shadow_dist": 80.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "pcss": 0.0, "lod": 1.5},
-	{"name": "HIGH", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true, "sdfgi": false,
+	{"name": "HIGH", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true,
 		"splits": 4, "shadow_dist": 110.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, "pcss": 0.5, "lod": 1.0},
-	{"name": "ULTRA", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true, "sdfgi": true,
+	{"name": "ULTRA", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true,
 		"splits": 4, "shadow_dist": 140.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "pcss": 0.5, "lod": 1.0},
 ]
 ## Frame-rate floor. Vsync paces frames; dynamic resolution lowers the 3D render
@@ -208,10 +210,15 @@ func _ready() -> void:
 	_set_camera(0)
 	_place_chase_camera(1.0)
 	# Render every area once behind the loading screen so shaders and pipelines
-	# compile now instead of stuttering the first time you fly somewhere.
+	# compile now instead of stuttering the first time you fly somewhere. Each
+	# view is drawn with the top preset too, so switching graphics later doesn't
+	# stall compiling fog/reflection/GI-pass shaders mid-flight.
+	var chosen := graphics
 	for v: Array in WARMUP_VIEWS:
 		view_camera.global_transform = Transform3D(Basis.IDENTITY, v[0]).looking_at(v[1], Vector3.UP)
+		apply_graphics(GRAPHICS.size() - 1)
 		await get_tree().process_frame
+		apply_graphics(chosen)
 		await get_tree().process_frame
 	_warming = false
 	loading.queue_free()
@@ -603,7 +610,6 @@ func apply_graphics(index: int, keep_scale := false) -> void:
 		env.glow_enabled = g.glow
 		env.ssr_enabled = g.ssr
 		env.volumetric_fog_enabled = g.vfog
-		env.sdfgi_enabled = g.sdfgi
 	for node in world.find_children("*", "DirectionalLight3D", true, false):
 		var sun := node as DirectionalLight3D
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if g.splits == 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
