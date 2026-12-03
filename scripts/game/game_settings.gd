@@ -24,6 +24,7 @@ const DEFAULTS := {
 	"airmode": true,
 	"prop_damage": true,
 	"fullscreen": false,
+	"tilt": false,  # phones: steer by tilting, flick to flip
 }
 
 var values := DEFAULTS.duplicate()

@@ -37,6 +37,11 @@ var arm_block_reason := ""
 var arm_block_timer := 0.0
 ## Optional {throttle, yaw, pitch, roll} used instead of the keyboard (tests, demos).
 var stick_override: Variant = null
+## Phone controls: (climb, yaw, pitch, roll), each -1..1, read while
+## `touch_active`. Keys still work alongside.
+var touch_active := false
+var touch_axes := Vector4.ZERO
+var _touch_climb_prev := false
 ## Auto-hover throttle for beginners: W climbs, S sinks, letting go holds the
 ## height, and tilting adds thrust so flying forward doesn't lose height. Off =
 ## a real radio's throttle that stays where you leave it.
@@ -256,10 +261,16 @@ func _physics_process(delta: float) -> void:
 		_pitch = stick_override.get("pitch", 0.0)
 		_roll = stick_override.get("roll", 0.0)
 	else:
-		var up := Input.is_action_pressed("throttle_up")
-		var down := Input.is_action_pressed("throttle_down")
-		if auto_hover and not armed and Input.is_action_just_pressed("throttle_up"):
-			toggle_arm()  # W takes off: arms first
+		var climb := touch_axes.x if touch_active else 0.0
+		var up := Input.is_action_pressed("throttle_up") or climb > 0.3
+		var down := Input.is_action_pressed("throttle_down") or climb < -0.3
+		var fast := Input.is_action_pressed("full_throw") or absf(climb) > 0.9
+		var climb_started := climb > 0.3 and not _touch_climb_prev
+		_touch_climb_prev = climb > 0.3
+		# W takes off: arms first. A thumb pushed up arms in either throttle mode
+		# (phones have no arm key; MANUAL still needs the throttle low to arm).
+		if not armed and ((auto_hover and Input.is_action_just_pressed("throttle_up")) or climb_started):
+			toggle_arm()
 		sticks.cruise_limit = FlightModel.HORIZON_LEVEL_STICK if model.mode == FlightModel.Mode.HORIZON else 1.0
 		sticks.update(delta, up, down,
 			Input.is_action_pressed("yaw_left"), Input.is_action_pressed("yaw_right"),
@@ -269,13 +280,20 @@ func _physics_process(delta: float) -> void:
 			Input.is_action_pressed("full_throw"))
 		_throttle = sticks.throttle_out
 		if auto_hover and not (Input.is_action_pressed("punch") or Input.is_action_pressed("cut")):
-			_throttle = _assisted_throttle(delta, up, down, Input.is_action_pressed("full_throw"))
+			_throttle = _assisted_throttle(delta, up, down, fast)
 			# Keep the radio in step so punch/chop and MANUAL carry on from here.
 			sticks.throttle = _throttle
 			sticks.throttle_out = _throttle
 		_yaw = sticks.yaw
 		_pitch = sticks.pitch
 		_roll = sticks.roll
+		if touch_active:
+			if touch_axes.y != 0.0:
+				_yaw = _expo(touch_axes.y)
+			if touch_axes.z != 0.0:
+				_pitch = _touch_stick(touch_axes.z)
+			if touch_axes.w != 0.0:
+				_roll = _touch_stick(touch_axes.w)
 	if armed:
 		flight_time += delta
 		var from_pad := global_position - spawn_transform.origin
@@ -364,6 +382,22 @@ func worst_prop() -> float:
 
 func current_sticks() -> Vector4:
 	return Vector4(_throttle, _yaw, _pitch, _roll)
+
+
+## Softer around centre for fine thumb corrections, full rate at the rim.
+static func _expo(v: float) -> float:
+	return v * (0.35 + 0.65 * v * v)
+
+
+## Thumb/tilt pitch and roll. HORIZON: most of the throw is the self-levelled
+## tilt range and only the outer rim reaches full stick, where it flips.
+func _touch_stick(v: float) -> float:
+	if model.mode != FlightModel.Mode.HORIZON:
+		return _expo(v)
+	var a := absf(v)
+	var level := FlightModel.HORIZON_LEVEL_STICK
+	var out := a / 0.85 * level if a <= 0.85 else lerpf(level, 1.0, clampf((a - 0.85) / 0.1, 0.0, 1.0))
+	return signf(v) * out
 
 
 ## Auto-hover: a vertical-speed controller that works out the thrust for the

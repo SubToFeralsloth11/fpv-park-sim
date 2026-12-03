@@ -59,6 +59,15 @@ const GRAPHICS := [
 	{"name": "ULTRA", "scale": 1.0, "ssao": true, "ssil": true, "glow": true, "ssr": true, "vfog": true,
 		"splits": 4, "shadow_dist": 140.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "pcss": 0.5, "lod": 1.0},
 ]
+## Phone / browser presets (Compatibility renderer, so no SSAO/SSIL/SSR/fog):
+## MOBILE drops sun shadows, the biggest per-frame cost there; MOBILE HD keeps a
+## short shadow range at full resolution.
+const LITE_GRAPHICS := [
+	{"name": "MOBILE", "scale": 0.75, "ssao": false, "ssil": false, "glow": false, "ssr": false, "vfog": false,
+		"splits": 2, "shadow_dist": 0.0, "soft": RenderingServer.SHADOW_QUALITY_HARD, "pcss": 0.0, "lod": 3.0},
+	{"name": "MOBILE HD", "scale": 1.0, "ssao": false, "ssil": false, "glow": true, "ssr": false, "vfog": false,
+		"splits": 2, "shadow_dist": 35.0, "soft": RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, "pcss": 0.0, "lod": 2.0},
+]
 ## Frame-rate floor. Vsync paces frames; dynamic resolution lowers the 3D render
 ## scale (FSR upscaled) instead of letting a frame miss its 60 fps slot. No
 ## max_fps cap: its sleep-based limiter misses vsync slots on 120 Hz panels.
@@ -85,6 +94,8 @@ const NEAR_DIRS := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vecto
 	Vector3(-0.7071, 0, -0.7071), Vector3(0, 1, 0)]
 
 var graphics := 0
+var presets: Array = LITE_GRAPHICS if Lite.on else GRAPHICS
+var touch: TouchControls
 var dynamic_resolution := true
 ## Opens the menu when the window loses focus (keys released elsewhere never
 ## arrive). Scripted captures turn it off.
@@ -160,6 +171,16 @@ static func register_bindings() -> void:
 func _ready() -> void:
 	register_bindings()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if Lite.on:
+		Engine.physics_ticks_per_second = Lite.PHYSICS_HZ
+		Engine.max_physics_steps_per_frame = 3
+		# Lay the UI out for 1600x900 and scale it to the screen: a phone's
+		# native pixels would make the OSD and buttons tiny. The 3D view follows
+		# the same logical size, so it also renders fewer pixels.
+		var root := get_tree().root
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+		root.content_scale_size = Vector2i(1600, 900)
 	get_tree().auto_accept_quit = false
 	settings.load_file()
 	var loading := _loading_screen()
@@ -216,6 +237,11 @@ func _ready() -> void:
 	osd = OSD.new()
 	osd.drone = drone
 	ui_layer.add_child(osd)
+	if Lite.touch:
+		touch = TouchControls.new()
+		touch.drone = drone
+		ui_layer.add_child(touch)
+		touch.set_tilt(settings.get_value("tilt"))
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = 8
 	add_child(menu_layer)
@@ -246,7 +272,7 @@ func _ready() -> void:
 	var chosen := graphics
 	for v: Array in WARMUP_VIEWS:
 		view_camera.global_transform = Transform3D(Basis.IDENTITY, v[0]).looking_at(v[1], Vector3.UP)
-		apply_graphics(GRAPHICS.size() - 1)
+		apply_graphics(presets.size() - 1)
 		await get_tree().process_frame
 		apply_graphics(chosen)
 		await get_tree().process_frame
@@ -293,7 +319,7 @@ func _make_view() -> void:
 	view.use_debanding = root.use_debanding
 	view.use_occlusion_culling = root.use_occlusion_culling
 	view.mesh_lod_threshold = root.mesh_lod_threshold
-	view.scaling_3d_mode = root.scaling_3d_mode
+	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if Lite.on else root.scaling_3d_mode
 	view.scaling_3d_scale = root.scaling_3d_scale
 	view.fsr_sharpness = root.fsr_sharpness
 	view.anisotropic_filtering_level = root.anisotropic_filtering_level
@@ -394,7 +420,7 @@ func _apply_settings() -> void:
 	var mat := lens.material as ShaderMaterial
 	mat.set_shader_parameter("src_vfov_deg", drone.fpv_camera.fov)
 	mat.set_shader_parameter("analog", float(s.get_value("video")))
-	apply_graphics(clampi(s.get_value("graphics"), 0, GRAPHICS.size() - 1))
+	apply_graphics(clampi(s.get_value("graphics"), 0, presets.size() - 1))
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if s.get_value("fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED)
 	if camera_mode == 0:
 		_set_camera(0)
@@ -422,6 +448,11 @@ func _save_settings() -> void:
 func _build_menu() -> void:
 	var s := settings
 	menu.add_action("Resume", func() -> void: menu.close())
+	if touch:
+		menu.add_option("Controls", func() -> String: return "TILT + FLICK FLIPS" if touch.tilt_enabled else "THUMB STICKS",
+			func(_d: int) -> void:
+				touch.set_tilt(not touch.tilt_enabled)
+				s.set_value("tilt", touch.tilt_enabled))
 	menu.add_option("Flight mode", func() -> String: return drone.model.mode_name(),
 		func(d: int) -> void: _cycle_flight_mode(d))
 	menu.add_option("Throttle", func() -> String: return _throttle_mode_name(),
@@ -453,8 +484,8 @@ func _build_menu() -> void:
 		func(_d: int) -> void: drone.prop_damage_enabled = not drone.prop_damage_enabled)
 	menu.add_option("Stick overlay", func() -> String: return _on_off(overlay.show_sticks),
 		func(_d: int) -> void: overlay.show_sticks = not overlay.show_sticks)
-	menu.add_option("Graphics", func() -> String: return GRAPHICS[graphics].name,
-		func(d: int) -> void: apply_graphics(posmod(graphics + d, GRAPHICS.size())))
+	menu.add_option("Graphics", func() -> String: return presets[graphics].name,
+		func(d: int) -> void: apply_graphics(posmod(graphics + d, presets.size())))
 	menu.add_option("Volume", func() -> String: return "%d%%" % int(round(s.get_value("volume") * 100.0)),
 		func(d: int) -> void:
 			s.set_value("volume", clampf(snappedf(s.get_value("volume") + d * 0.1, 0.1), 0.0, 1.0))
@@ -472,7 +503,8 @@ func _build_menu() -> void:
 	menu.add_action("Reset quad", func() -> void:
 		drone.reset_to_spawn()
 		menu.close())
-	menu.add_action("Quit", func() -> void: _quit())
+	if not OS.has_feature("web"):  # a browser tab can't be quit
+		menu.add_action("Quit", func() -> void: _quit())
 
 
 func _on_off(v: bool) -> String:
@@ -485,11 +517,16 @@ func _open_menu() -> void:
 	get_tree().paused = true
 	for action: String in BINDINGS:
 		Input.action_release(action)
+	if touch:
+		touch.release_all()
+		touch.visible = false
 	menu.open()
 
 
 func _close_menu() -> void:
 	get_tree().paused = false
+	if touch:
+		touch.visible = true
 	_save_settings()
 
 
@@ -718,7 +755,7 @@ static func _lap_string(t: float) -> String:
 ## stepping down automatically) instead of starting at the preset's maximum.
 func apply_graphics(index: int, keep_scale := false) -> void:
 	graphics = index
-	var g: Dictionary = GRAPHICS[index]
+	var g: Dictionary = presets[index]
 	_ceiling_timer = 0.0
 	_set_render_scale(minf(render_scale, g.scale) if keep_scale else g.scale)
 	view.mesh_lod_threshold = g.lod
@@ -732,8 +769,9 @@ func apply_graphics(index: int, keep_scale := false) -> void:
 		env.volumetric_fog_enabled = g.vfog
 	for node in world.find_children("*", "DirectionalLight3D", true, false):
 		var sun := node as DirectionalLight3D
+		sun.shadow_enabled = g.shadow_dist > 0.0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if g.splits == 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		sun.directional_shadow_max_distance = g.shadow_dist
+		sun.directional_shadow_max_distance = maxf(g.shadow_dist, 1.0)
 		sun.light_angular_distance = g.pcss
 	RenderingServer.directional_soft_shadow_filter_set_quality(g.soft)
 	RenderingServer.positional_soft_shadow_filter_set_quality(g.soft)
@@ -770,7 +808,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 	_window_frames = 0
 	if _scale_cooldown > 0.0:
 		return  # the window still contains the hitch of the last change
-	var max_scale: float = GRAPHICS[graphics].scale
+	var max_scale: float = presets[graphics].scale
 	if late_share > 0.05:  # two or more missed frames in half a second
 		_stable_time = 0.0
 		if render_scale > MIN_RENDER_SCALE:
@@ -786,7 +824,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 			if _floor_late >= 1.0:
 				_floor_late = 0.0
 				apply_graphics(graphics - 1, true)
-				osd.notify("GFX %s TO HOLD 60 FPS" % GRAPHICS[graphics].name)
+				osd.notify("GFX %s TO HOLD 60 FPS" % presets[graphics].name)
 	elif late_share == 0.0:
 		_stable_time += 0.5
 		var limit := max_scale if _ceiling_timer <= 0.0 else minf(max_scale, _ceiling - 0.05)
@@ -798,7 +836,7 @@ func _update_dynamic_resolution(delta: float) -> void:
 
 
 func _set_render_scale(scale: float) -> void:
-	render_scale = clampf(snappedf(scale, 0.05), MIN_RENDER_SCALE, GRAPHICS[graphics].scale)
+	render_scale = clampf(snappedf(scale, 0.05), MIN_RENDER_SCALE, presets[graphics].scale)
 	view.scaling_3d_scale = render_scale
 	osd.render_scale = render_scale
 	_scale_cooldown = 0.6
@@ -824,12 +862,13 @@ func _physics_process(delta: float) -> void:
 	if _warming or get_tree().paused:
 		return
 	_rec_tick += 1
-	if _rec_tick % 4 == 0:  # 240 Hz physics -> 60 Hz recording
+	var per_frame := maxi(1, Engine.physics_ticks_per_second / int(REPLAY_HZ))
+	if _rec_tick % per_frame == 0:  # physics rate -> 60 Hz recording
 		_rec[_rec_next] = drone.global_transform
 		_rec_next = (_rec_next + 1) % REPLAY_FRAMES
 		_rec_count = mini(_rec_count + 1, REPLAY_FRAMES)
 		if drone.armed:
-			_update_near_miss(delta * 4.0)
+			_update_near_miss(delta * per_frame)
 	if not drone.armed:
 		return
 	tricks.update(delta, drone.global_basis.transposed() * drone.angular_velocity, drone.global_basis,
@@ -838,12 +877,18 @@ func _physics_process(delta: float) -> void:
 	if not _flip_hint_shown and drone.model.mode == FlightModel.Mode.HORIZON and drone.flight_time > 4.0 \
 			and drone.global_position.y - drone.spawn_transform.origin.y > 6.0 and tricks.total() == 0:
 		_flip_hint_shown = true
-		osd.notify("TRY A FLIP: hold SHIFT + DOWN arrow, let go when it comes round", 6.0)
+		var how := "hold SHIFT + DOWN arrow, let go when it comes round"
+		if touch:
+			how = "flick the phone's top toward you" if touch.tilt_enabled else "push the right stick down to the rim, let go when it comes round"
+		osd.notify("TRY A FLIP: " + how, 6.0)
 
 
 func _process(delta: float) -> void:
 	if _warming:
 		return  # still loading
+	if touch:
+		drone.touch_active = touch.visible
+		drone.touch_axes = touch.axes()
 	# Hold SPACE: bullet time (pitch drops with it). Eased in real time.
 	var slow := Input.is_action_pressed("slowmo") and not menu.visible
 	var real_dt := delta / maxf(Engine.time_scale, 0.01)

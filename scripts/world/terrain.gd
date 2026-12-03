@@ -385,7 +385,7 @@ func _grass_clump() -> ArrayMesh:
 
 
 func _build_grass(root: Node3D) -> void:
-	var grid := 23
+	var grid := 14 if Lite.on else 23  # blades per chunk side; phones get a sparser lawn
 	var chunk := 8.0
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -431,7 +431,7 @@ func _build_grass(root: Node3D) -> void:
 				mi.material_override = mat
 				mi.position = Vector3(x, 0, z)
 				mi.custom_aabb = AABB(Vector3(-0.5, lo - 0.2, -0.5), Vector3(chunk + 1, hi - lo + 0.8, chunk + 1))
-				mi.visibility_range_end = 29.0
+				mi.visibility_range_end = 20.0 if Lite.on else 29.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 				gnode.add_child(mi)

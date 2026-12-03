@@ -26,6 +26,11 @@ func _ready() -> void:
 	props.build(self, terrain)
 	course.build(self)
 	WorldDecor.new().build(self, terrain)
+	if Lite.on:
+		# The Compatibility renderer draws whatever a reflection probe touches dark
+		# or as sky (the ground around the pond and the buildings vanished).
+		for probe in find_children("*", "ReflectionProbe", true, false):
+			probe.free()
 	print("World built in %d ms" % (Time.get_ticks_msec() - t0))
 
 

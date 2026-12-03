@@ -1,16 +1,18 @@
 class_name PauseMenu
 extends PanelContainer
-## Keyboard-only pause/settings menu. Up/Down (or W/S) choose, Left/Right
-## (or A/D) change a setting, Enter/Space runs an action, Esc resumes.
+## Pause/settings menu. Up/Down (or W/S) choose, Left/Right (or A/D) change a
+## setting, Enter/Space runs an action, Esc resumes. On a touch screen: tap an
+## action to run it, tap the left/right half of a setting to step it down/up.
 
 signal closed
 
-const ROW_SIZE := 19
+## Touch screens get finger-sized rows in two columns so they all fit.
+var row_size := 28 if Lite.touch else 19
 
 var _rows: Array[Dictionary] = []  # {label, value: Callable, change: Callable, action: Callable}
 var _labels: Array[Label] = []
 var _index := 0
-var _list: VBoxContainer
+var _list: Container
 var _footer: Label
 var _font := SystemFont.new()
 
@@ -39,11 +41,18 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 28)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
-	_list = VBoxContainer.new()
-	_list.custom_minimum_size = Vector2(560, 0)
+	if Lite.touch:
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 40)
+		grid.add_theme_constant_override("v_separation", 6)
+		_list = grid
+	else:
+		_list = VBoxContainer.new()
+		_list.custom_minimum_size = Vector2(560, 0)
 	box.add_child(_list)
 	_footer = Label.new()
-	_footer.text = "Up/Down choose   Left/Right change   Enter select   Esc resume"
+	_footer.text = "Tap a row: left half -, right half +" if Lite.touch else "Up/Down choose   Left/Right change   Enter select   Esc resume"
 	_footer.add_theme_font_override("font", _font)
 	_footer.add_theme_font_size_override("font_size", 13)
 	_footer.modulate = Color(1, 1, 1, 0.6)
@@ -76,7 +85,7 @@ func _add_row(row: Dictionary) -> void:
 	_rows.append(row)
 	var l := Label.new()
 	l.add_theme_font_override("font", _font)
-	l.add_theme_font_size_override("font_size", ROW_SIZE)
+	l.add_theme_font_size_override("font_size", row_size)
 	_list.add_child(l)
 	_labels.append(l)
 
@@ -93,7 +102,12 @@ func _refresh() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or not (event is InputEventKey) or not event.pressed:
+	if not visible:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_tap((event as InputEventMouseButton).position)
+		return
+	if not (event is InputEventKey) or not event.pressed:
 		return
 	var key := (event as InputEventKey).physical_keycode
 	var row := _rows[_index]
@@ -120,3 +134,20 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if visible:
 		_refresh()
+
+
+func _tap(pos: Vector2) -> void:
+	for i in _labels.size():
+		var rect := _labels[i].get_global_rect()
+		if not rect.grow_individual(0, 4, 0, 4).has_point(pos):
+			continue
+		_index = i
+		var row := _rows[i]
+		if row.has("action"):
+			row.action.call()
+		elif row.has("change"):
+			row.change.call(1 if pos.x > rect.get_center().x else -1)
+		get_viewport().set_input_as_handled()
+		if visible:
+			_refresh()
+		return

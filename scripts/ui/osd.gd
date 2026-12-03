@@ -88,6 +88,7 @@ func _ready() -> void:
 	_help = _rich(760)
 	_help.text = HELP
 	_help_panel.add_child(_help)
+	_help_panel.visible = not Lite.touch  # keyboard help; phones get on-screen prompts
 	_stats_panel = _panel()
 	_stats = _rich(420)
 	_stats_panel.add_child(_stats)
@@ -264,9 +265,11 @@ func _process(delta: float) -> void:
 	elif drone.arm_block_timer > 0.0:
 		warn = "ARM BLOCKED: " + drone.arm_block_reason
 	elif drone.is_crashed:
-		warn = "Props broken.  R to reset   B to set it upright here"
+		warn = "Props broken.  Tap RESET" if Lite.touch else "Props broken.  R to reset   B to set it upright here"
 	elif not drone.armed:
-		if drone.auto_hover:
+		if Lite.touch:
+			warn = "Push your LEFT thumb up to take off"
+		elif drone.auto_hover:
 			warn = "Hold W to take off   |   H help   ESC menu"
 		else:
 			warn = "Throttle down (S), E to arm   |   H help   ESC menu"

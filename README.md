@@ -4,6 +4,16 @@ Keyboard-only FPV drone simulator in Godot 4.7 (Forward+). Fly a 5-inch 6S frees
 
 Run: open the folder in Godot 4.7 and press Play, or `godot --path .`.
 
+## Phone / browser version
+
+Play it in a phone browser: https://subtoferalsloth11.github.io/fpv-park-sim/ (hold the phone sideways).
+
+- **Thumb sticks:** put your left thumb down anywhere on the left half: push up to take off and climb, down to sink, sideways to turn. Your right thumb on the right half flies forward, back and sideways. Push it all the way to the rim to flip or roll, and let go when the quad comes round. The buttons on the right are MENU, CAM, RESET, RACE and REPLAY, and SLOW-MO is at the bottom.
+- **Tilt (MENU → Controls → TILT + FLICK FLIPS):** tilting the phone flies the quad, measured from how you held it when tilt started (tap CALIBRATE to reset that). Tilting alone never flips it. A quick flick does one flip: top edge toward you for a backflip, away from you for a front flip, sideways for a roll. Flicks only count when the quad is at least 2.5 m up, and moving your wrist back after a flick doesn't trigger another one. On iPhone, tap the screen once when it asks so the browser allows motion data.
+- **Lighter graphics so it holds 60 fps:** 512 px textures, a sparser lawn, no reflection probes, sun shadows off (MOBILE) or short-range (MOBILE HD), 120 Hz physics, and the render resolution drops automatically if frames run late.
+
+Build it with `tools/build_web.sh` (output in `build/web`).
+
 ## Controls
 
 Quick start: hold W to take off, fly with the arrow keys, turn with A / D. For a flip, climb high, hold SHIFT and an arrow key (SHIFT + Down is a backflip) and let go of the arrow when the quad comes round; it levels itself.
